@@ -4,7 +4,7 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js';
 import {
     getAuth, initializeAuth, inMemoryPersistence, connectAuthEmulator, onAuthStateChanged,
-    signInWithEmailAndPassword, signOut, sendPasswordResetEmail, createUserWithEmailAndPassword
+    signInWithEmailAndPassword, signOut, sendPasswordResetEmail, createUserWithEmailAndPassword, updateProfile
 } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
 import {
     getFirestore, connectFirestoreEmulator, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
@@ -47,6 +47,7 @@ let filtroSport = 'todos';
 let pararListeners = [];
 let acabouDeEntrar = false;
 let erroLoginPendente = '';
+let solicitacoes = [];
 
 // --- Utilitários ---
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -97,13 +98,106 @@ function limparGasto(g) {
 }
 
 // --- Login ---
+function mostrarTelaLogin(qual) {
+    $('form-login').style.display = qual === 'login' ? '' : 'none';
+    $('form-cadastro').style.display = qual === 'cadastro' ? '' : 'none';
+    $('aguardando').style.display = qual === 'aguardando' ? '' : 'none';
+}
+
 function mostrarLogin() {
     $('app-container').style.display = 'none';
     $('login-screen').style.display = 'flex';
     $('form-login').reset();
+    $('form-cadastro').reset();
+    $('cadastro-error').style.display = 'none';
+    mostrarTelaLogin('login');
     $('login-error').textContent = erroLoginPendente;
     $('login-error').style.display = erroLoginPendente ? 'block' : 'none';
     erroLoginPendente = '';
+}
+
+function mostrarAguardando(msg) {
+    $('app-container').style.display = 'none';
+    $('login-screen').style.display = 'flex';
+    $('aguardando-msg').textContent = msg;
+    mostrarTelaLogin('aguardando');
+}
+
+// Mostrar/ocultar senha (botão 👁 ao lado dos campos de senha)
+document.querySelectorAll('.toggle-senha').forEach(btn => {
+    btn.addEventListener('click', () => {
+        const input = btn.parentElement.querySelector('input');
+        const mostrar = input.type === 'password';
+        input.type = mostrar ? 'text' : 'password';
+        btn.classList.toggle('ativo', mostrar);
+        btn.title = btn.ariaLabel = mostrar ? 'Ocultar senha' : 'Mostrar senha';
+        input.focus();
+    });
+});
+
+$('btn-ir-cadastro').onclick = e => { e.preventDefault(); $('login-error').style.display = 'none'; mostrarTelaLogin('cadastro'); };
+$('btn-ir-login').onclick = e => { e.preventDefault(); mostrarTelaLogin('login'); };
+$('btn-sair-aguardando').onclick = () => signOut(auth);
+
+// Cadastro: cria a conta no Firebase Auth; o pedido de acesso (solicitacoes/{uid})
+// é criado em onAuthStateChanged, e um admin aprova ou recusa.
+let nomeCadastro = '';
+$('form-cadastro').addEventListener('submit', async e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const erroEl = $('cadastro-error');
+    erroEl.style.display = 'none';
+    if (fd.get('senha') !== fd.get('senha2')) {
+        erroEl.textContent = 'As senhas não são iguais.';
+        erroEl.style.display = 'block';
+        return;
+    }
+    const botao = e.target.querySelector('button[type=submit]');
+    botao.disabled = true;
+    nomeCadastro = String(fd.get('nome')).trim().slice(0, 80);
+    try {
+        const cred = await createUserWithEmailAndPassword(auth, String(fd.get('email')).trim().toLowerCase(), fd.get('senha'));
+        updateProfile(cred.user, { displayName: nomeCadastro }).catch(err => console.error(err));
+    } catch (err) {
+        console.error(err);
+        const msgs = {
+            'auth/email-already-in-use': 'Já existe uma conta com este e-mail. Use "Já tenho conta" para entrar ou "Esqueci minha senha".',
+            'auth/invalid-email': 'E-mail inválido.',
+            'auth/weak-password': 'Senha fraca: use pelo menos 6 caracteres.',
+            'auth/operation-not-allowed': 'O cadastro está desativado no Firebase.',
+            'auth/admin-restricted-operation': 'O cadastro está desativado no Firebase.',
+        };
+        erroEl.textContent = msgs[err.code] || 'Não foi possível criar a conta. Tente de novo.';
+        erroEl.style.display = 'block';
+        nomeCadastro = '';
+    } finally {
+        botao.disabled = false;
+    }
+});
+
+// Usuário logado sem perfil em /usuarios: mostra a situação do pedido de acesso (e o cria se não existir).
+async function tratarSemAcesso(user) {
+    const ref = doc(db, 'solicitacoes', user.uid);
+    try {
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+            const s = snap.data();
+            if (s.status === 'recusado') {
+                mostrarAguardando('Seu pedido de acesso foi recusado. Se achar que é um engano, fale com a administração da associação.');
+            } else {
+                mostrarAguardando(`Olá, ${s.nome}! Seu cadastro foi recebido e está aguardando aprovação de um administrador. Volte mais tarde.`);
+            }
+            return;
+        }
+        const nome = (nomeCadastro || user.displayName || user.email.split('@')[0]).slice(0, 80);
+        await setDoc(ref, { nome, email: user.email, status: 'pendente', criadoEm: serverTimestamp() });
+        nomeCadastro = '';
+        mostrarAguardando(`Cadastro feito, ${nome}! Agora um administrador precisa aprovar seu acesso. Volte mais tarde.`);
+    } catch (e) {
+        console.error('solicitacao', e);
+        erroLoginPendente = 'Este e-mail não tem acesso ao sistema. Fale com o administrador.';
+        await signOut(auth);
+    }
 }
 
 function mostrarApp() {
@@ -118,6 +212,8 @@ onAuthStateChanged(auth, async user => {
     pararListeners.forEach(f => f());
     pararListeners = [];
     dados = { alunos: [], pagamentos: [], gastos: [] };
+    solicitacoes = [];
+    $('badge-solicitacoes').style.display = 'none';
     currentUser = null;
     if (!user) { mostrarLogin(); return; }
 
@@ -128,8 +224,8 @@ onAuthStateChanged(auth, async user => {
     } catch (e) { console.error('perfil', e); }
 
     if (!perfil) {
-        erroLoginPendente = 'Este e-mail não tem acesso ao sistema. Fale com o administrador.';
-        await signOut(auth);
+        acabouDeEntrar = false;
+        await tratarSemAcesso(user);
         return;
     }
     currentUser = { uid: user.uid, email: user.email, nome: perfil.nome, tipo: perfil.tipo };
@@ -176,7 +272,65 @@ function iniciarListeners() {
         dados[col] = ordenar[col](snap.docs.map(d => ({ id: d.id, ...d.data() })));
         renderPaginaAtual();
     }, mostrarErro));
+
+    if (currentUser.tipo === 'admin') {
+        pararListeners.push(onSnapshot(collection(db, 'solicitacoes'), snap => {
+            solicitacoes = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+                .sort((a, b) => (a.status === 'pendente' ? 0 : 1) - (b.status === 'pendente' ? 0 : 1) || (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+            const pendentes = solicitacoes.filter(s => s.status === 'pendente').length;
+            $('badge-solicitacoes').textContent = pendentes;
+            $('badge-solicitacoes').style.display = pendentes ? '' : 'none';
+            renderSolicitacoes();
+        }, e => console.error('solicitacoes', e)));
+    }
 }
+
+// --- Administração: solicitações de acesso ---
+
+function renderSolicitacoes() {
+    const tbody = document.querySelector('#table-solicitacoes tbody');
+    $('sem-solicitacoes').style.display = solicitacoes.length ? 'none' : '';
+    $('table-solicitacoes').style.display = solicitacoes.length ? '' : 'none';
+    tbody.innerHTML = solicitacoes.map(s => `<tr>
+        <td>${esc(s.nome)}</td><td>${esc(s.email)}</td>
+        <td><span class="badge ${s.status === 'pendente' ? 'badge-pendente' : ''}">${s.status === 'pendente' ? 'Pendente' : 'Recusado'}</span></td>
+        <td>
+            <button class="btn btn-sm btn-green" data-sol="usuario" data-id="${esc(s.id)}">Aprovar como usuário</button>
+            <button class="btn btn-sm btn-green" data-sol="admin" data-id="${esc(s.id)}">Aprovar como admin</button>
+            ${s.status === 'pendente'
+                ? `<button class="btn btn-sm btn-gray" data-sol="recusar" data-id="${esc(s.id)}">Recusar</button>`
+                : `<button class="btn btn-sm btn-gray" data-sol="apagar" data-id="${esc(s.id)}">Apagar</button>`}
+        </td>
+    </tr>`).join('');
+}
+
+$('table-solicitacoes').addEventListener('click', async e => {
+    const btn = e.target.closest('button[data-sol]');
+    if (!btn) return;
+    const s = solicitacoes.find(x => x.id === btn.dataset.id);
+    if (!s) return;
+    const acao = btn.dataset.sol;
+    try {
+        if (acao === 'usuario' || acao === 'admin') {
+            if (!confirm(`Aprovar ${s.email} como ${acao}?`)) return;
+            const lote = writeBatch(db);
+            lote.set(doc(db, 'usuarios', s.id), { nome: String(s.nome || '').slice(0, 80), email: s.email, tipo: acao, criadoEm: serverTimestamp() });
+            lote.delete(doc(db, 'solicitacoes', s.id));
+            await lote.commit();
+            logActivity(`Aprovou ${s.email} como ${acao}`);
+            renderAdmin();
+        }
+        if (acao === 'recusar') {
+            if (!confirm(`Recusar o acesso de ${s.email}?`)) return;
+            await updateDoc(doc(db, 'solicitacoes', s.id), { status: 'recusado' });
+            logActivity(`Recusou acesso de ${s.email}`);
+        }
+        if (acao === 'apagar') {
+            if (!confirm(`Apagar a solicitação recusada de ${s.email}? A pessoa poderá pedir acesso de novo ao entrar.`)) return;
+            await deleteDoc(doc(db, 'solicitacoes', s.id));
+        }
+    } catch (err) { mostrarErro(err); }
+});
 
 // --- Navegação ---
 const renderizadores = {
@@ -266,6 +420,7 @@ let usuariosCache = [];
 
 async function renderAdmin() {
     if (currentUser?.tipo !== 'admin') return;
+    renderSolicitacoes();
     const tbody = document.querySelector('#table-users tbody');
     try {
         const snap = await getDocs(collection(db, 'usuarios'));

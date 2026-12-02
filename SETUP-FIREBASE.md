@@ -50,6 +50,7 @@ Só o primeiro é feito pelo console. Os demais usuários são criados no própr
 
 ## Gerenciar usuários (no app, aba Administração)
 
+- **Cadastro pela própria pessoa:** na tela de login, ela clica em **Criar conta** e informa nome, e-mail e senha. O pedido aparece em **Administração → Solicitações de acesso** (o menu mostra um contador). O admin escolhe **Aprovar como usuário**, **Aprovar como admin** ou **Recusar**. Enquanto isso, a pessoa vê uma mensagem de "aguardando aprovação".
 - **Novo usuário:** informe nome, e-mail e tipo. A pessoa recebe um e-mail com o link para criar a senha. O admin nunca fica sabendo a senha de ninguém.
 - **Enviar link de senha:** para quem esqueceu a senha.
 - **Tornar admin / Tornar usuário:** muda a permissão.
@@ -62,7 +63,7 @@ Só o primeiro é feito pelo console. Os demais usuários são criados no própr
 |---|---|---|
 | Ver e cadastrar alunos, mensalidades, gastos | ✅ | ✅ |
 | Excluir alunos | ❌ | ✅ |
-| Gerenciar usuários, ver histórico de atividades, importar backup | ❌ | ✅ |
+| Aprovar cadastros, gerenciar usuários, ver histórico, importar backup | ❌ | ✅ |
 
 ## O que fica onde
 
@@ -74,6 +75,7 @@ Só o primeiro é feito pelo console. Os demais usuários são criados no própr
 | Gastos | `gastos` |
 | Histórico de atividades | `logs` |
 | Quem tem acesso e o tipo | `usuarios` |
+| Pedidos de acesso (Criar conta) | `solicitacoes` |
 
 ## Recomendações
 

@@ -94,6 +94,24 @@ service cloud.firestore {
       allow read: if isAdmin();
     }
 
+    // Pedidos de acesso: quem cria conta pelo "Criar conta" registra o próprio pedido
+    // (só uma vez; se recusado, não consegue recriar). O admin aprova (cria /usuarios/{uid}
+    // e apaga o pedido), recusa (status 'recusado') ou apaga.
+    match /solicitacoes/{uid} {
+      allow read: if (request.auth != null && request.auth.uid == uid) || isAdmin();
+      allow create: if request.auth != null && request.auth.uid == uid
+        && !exists(/databases/$(database)/documents/usuarios/$(uid))
+        && request.resource.data.keys().hasOnly(['nome', 'email', 'status', 'criadoEm'])
+        && texto(request.resource.data.nome, 80) && request.resource.data.nome.size() >= 1
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'pendente'
+        && request.resource.data.criadoEm == request.time;
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status'])
+        && request.resource.data.status == 'recusado';
+      allow delete: if isAdmin();
+    }
+
     // Usuários com acesso. O admin não altera nem remove o próprio perfil
     // (evita ficar sem nenhum admin por engano).
     match /usuarios/{uid} {

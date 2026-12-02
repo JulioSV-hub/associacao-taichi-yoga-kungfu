@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Associação Taichi - Yoga - Kung Fu - Controle de Mensalidades</title>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -14,11 +15,32 @@
             <h1>Associação Taichi - Yoga - Kung Fu</h1>
             <form id="form-login">
                 <div class="form-group"><label>E-mail</label><input name="email" type="email" autocomplete="username" required></div>
-                <div class="form-group"><label>Senha</label><input name="senha" type="password" autocomplete="current-password" required></div>
+                <div class="form-group"><label>Senha</label>
+                    <div class="senha-wrap"><input name="senha" type="password" autocomplete="current-password" required><button type="button" class="toggle-senha" aria-label="Mostrar senha" title="Mostrar senha">👁</button></div>
+                </div>
                 <button class="btn" type="submit" style="width:100%">Entrar</button>
-                <p style="margin-top:12px;text-align:center;"><a href="#" id="btn-esqueci" style="color:#888;font-size:0.9em;">Esqueci minha senha</a></p>
-                <p id="login-error" style="color:#e94560;margin-top:10px;display:none;">E-mail ou senha incorretos.</p>
+                <p class="login-links"><a href="#" id="btn-esqueci">Esqueci minha senha</a> · <a href="#" id="btn-ir-cadastro">Criar conta</a></p>
+                <p id="login-error" class="login-msg-erro" style="display:none;">E-mail ou senha incorretos.</p>
             </form>
+
+            <form id="form-cadastro" style="display:none;">
+                <div class="form-group"><label>Nome</label><input name="nome" required maxlength="80" autocomplete="name"></div>
+                <div class="form-group"><label>E-mail</label><input name="email" type="email" autocomplete="username" required></div>
+                <div class="form-group"><label>Senha (mínimo 6 caracteres)</label>
+                    <div class="senha-wrap"><input name="senha" type="password" minlength="6" autocomplete="new-password" required><button type="button" class="toggle-senha" aria-label="Mostrar senha" title="Mostrar senha">👁</button></div>
+                </div>
+                <div class="form-group"><label>Confirmar senha</label>
+                    <div class="senha-wrap"><input name="senha2" type="password" minlength="6" autocomplete="new-password" required><button type="button" class="toggle-senha" aria-label="Mostrar senha" title="Mostrar senha">👁</button></div>
+                </div>
+                <button class="btn" type="submit" style="width:100%">Criar conta</button>
+                <p class="login-links"><a href="#" id="btn-ir-login">Já tenho conta</a></p>
+                <p id="cadastro-error" class="login-msg-erro" style="display:none;"></p>
+            </form>
+
+            <div id="aguardando" style="display:none;">
+                <p id="aguardando-msg" style="color:#ccc;line-height:1.5;margin-bottom:20px;"></p>
+                <button class="btn btn-gray" id="btn-sair-aguardando" type="button">Sair</button>
+            </div>
         </div>
     </div>
 
@@ -32,7 +54,7 @@
                 <li><a href="#" data-page="mensalidades">💰 Mensalidades</a></li>
                 <li><a href="#" data-page="gastos">📋 Gastos</a></li>
                 <li><a href="#" data-page="importar">📥 Importar</a></li>
-                <li id="nav-admin" style="display:none;"><a href="#" data-page="admin">⚙️ Administração</a></li>
+                <li id="nav-admin" style="display:none;"><a href="#" data-page="admin">⚙️ Administração <span id="badge-solicitacoes" class="nav-badge" style="display:none;"></span></a></li>
             </ul>
             <div class="sidebar-footer">
                 <span id="user-label"></span>
@@ -125,6 +147,15 @@
             <!-- Admin -->
             <section id="page-admin" class="page">
                 <h1>⚙️ Administração</h1>
+                <div class="import-section">
+                    <h3>Solicitações de acesso</h3>
+                    <p style="color:#888;font-size:0.9em;">Pessoas que criaram conta e aguardam aprovação. Ao aprovar, escolha o papel.</p>
+                    <table id="table-solicitacoes">
+                        <thead><tr><th>Nome</th><th>E-mail</th><th>Situação</th><th>Ações</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                    <p id="sem-solicitacoes" style="color:#666;">Nenhuma solicitação pendente.</p>
+                </div>
                 <div class="import-section">
                     <h3>Gerenciar Usuários</h3>
                     <button class="btn" id="btn-add-user">+ Novo Usuário</button>
