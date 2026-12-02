@@ -1,313 +1,546 @@
-// --- Data Store (Electron IPC no desktop, localStorage no navegador) ---
-let dados = { alunos: [], pagamentos: [], gastos: [], comprovantes: {}, usuarios: [], senhaVIP: 'VIP2024', logs: [] };
+// Associação Taichi - Yoga - Kung Fu: controle de mensalidades.
+// Login pelo Firebase Authentication e dados compartilhados no Firestore.
+// Quem pode ler e gravar cada coleção está definido em firestore.rules.
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js';
+import {
+    getAuth, initializeAuth, inMemoryPersistence, connectAuthEmulator, onAuthStateChanged,
+    signInWithEmailAndPassword, signOut, sendPasswordResetEmail, createUserWithEmailAndPassword
+} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
+import {
+    getFirestore, connectFirestoreEmulator, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
+    addDoc, onSnapshot, writeBatch, query, orderBy, limit, serverTimestamp
+} from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js';
+import { firebaseConfig, useEmulator, isConfigured } from './firebase-config.js';
 
-const STORAGE_KEY = 'associacao-taichi-dados';
-const storage = window.api || {
-    loadDados: async () => {
-        try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || { alunos: [], pagamentos: [], gastos: [], comprovantes: {}, usuarios: [], logs: [] }; }
-        catch { return { alunos: [], pagamentos: [], gastos: [], comprovantes: {}, usuarios: [], logs: [] }; }
-    },
-    saveDados: async (data) => { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); return true; }
-};
+const $ = id => document.getElementById(id);
 
-async function loadDados() {
-    dados = await storage.loadDados();
-    if (!dados.alunos) dados.alunos = [];
-    if (!dados.pagamentos) dados.pagamentos = [];
-    if (!dados.gastos) dados.gastos = [];
-    if (!dados.comprovantes) dados.comprovantes = {};
-    if (!dados.usuarios) dados.usuarios = [];
-    if (!dados.senhaVIP) dados.senhaVIP = 'VIP2024';
-    if (!dados.logs) dados.logs = [];
-    if (dados.usuarios.length === 0) {
-        dados.usuarios.push({ id: '1', usuario: 'admin', senha: 'admin123', tipo: 'admin' });
-        await saveDados();
-    }
+if (!isConfigured) {
+    $('login-error').textContent = 'O Firebase ainda não foi configurado. Veja o arquivo SETUP-FIREBASE.md.';
+    $('login-error').style.display = 'block';
+    $('form-login').querySelector('button').disabled = true;
+    throw new Error('Firebase não configurado (firebase-config.js)');
 }
 
-async function saveDados() {
-    await storage.saveDados(dados);
+// --- Firebase ---
+const config = useEmulator
+    ? { apiKey: 'demo-key', projectId: 'demo-associacao', authDomain: 'demo-associacao.firebaseapp.com' }
+    : firebaseConfig;
+const app = initializeApp(config);
+const auth = getAuth(app);
+const db = getFirestore(app);
+// Segunda instância usada só para criar contas de novos usuários sem deslogar o admin.
+const appSecundario = initializeApp(config, 'criar-usuarios');
+const authSecundario = initializeAuth(appSecundario, { persistence: inMemoryPersistence });
+
+if (useEmulator) {
+    connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    connectAuthEmulator(authSecundario, 'http://127.0.0.1:9099', { disableWarnings: true });
+    connectFirestoreEmulator(db, '127.0.0.1', Number(localStorage.getItem('associacao.emulator.firestorePort')) || 8080);
 }
 
-function logActivity(action) {
-    dados.logs.push({ usuario: currentUser.usuario, action, timestamp: new Date().toLocaleString('pt-BR') });
-    if (dados.logs.length > 200) dados.logs = dados.logs.slice(-200);
-}
-
-// --- Auth State ---
+// --- Estado ---
+let dados = { alunos: [], pagamentos: [], gastos: [] };
 let currentUser = null;
 let currentMonth = new Date();
 let mensMonth = new Date();
 let filtroSport = 'todos';
+let pararListeners = [];
+let acabouDeEntrar = false;
+let erroLoginPendente = '';
+
+// --- Utilitários ---
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const brl = v => (Number(v) || 0).toFixed(2);
+const novoId = () => doc(collection(db, 'alunos')).id;
+const pagamentoId = (alunoId, mes) => `${alunoId}_${mes}`;
+
+function mostrarErro(e) {
+    console.error(e);
+    const msgs = {
+        'permission-denied': 'Você não tem permissão para esta ação.',
+        'unavailable': 'Sem conexão com o servidor. Verifique a internet.',
+    };
+    alert(msgs[e?.code] || e?.message || 'Erro inesperado.');
+}
+
+function logActivity(action) {
+    if (!currentUser) return;
+    addDoc(collection(db, 'logs'), { usuario: currentUser.email, action: String(action).slice(0, 200), criadoEm: serverTimestamp() })
+        .catch(e => console.error('log', e));
+}
+
+async function gravarEmLotes(ops) {
+    for (let i = 0; i < ops.length; i += 400) {
+        const lote = writeBatch(db);
+        ops.slice(i, i + 400).forEach(o => lote.set(doc(db, o.col, o.id), o.data));
+        await lote.commit();
+    }
+}
+
+function limparAluno(a) {
+    return {
+        nome: String(a.nome || '').trim().slice(0, 120),
+        telefone: String(a.telefone || '').trim().slice(0, 40),
+        modalidades: (Array.isArray(a.modalidades) ? a.modalidades : []).map(String).slice(0, 10),
+        plano: String(a.plano || 'Mensal').slice(0, 20),
+        valor: Number.isFinite(Number(a.valor)) ? Number(a.valor) : 0,
+    };
+}
+
+function limparGasto(g) {
+    return {
+        descricao: String(g.descricao || '').trim().slice(0, 200),
+        valor: Number.isFinite(Number(g.valor)) ? Number(g.valor) : 0,
+        data: String(g.data || '').slice(0, 10),
+        categoria: String(g.categoria || 'Outros').slice(0, 40),
+    };
+}
 
 // --- Login ---
-document.getElementById('form-login').addEventListener('submit', async e => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    await loadDados();
-    const user = dados.usuarios.find(u => u.usuario === fd.get('usuario') && u.senha === fd.get('senha'));
-    if (!user) { document.getElementById('login-error').style.display = 'block'; return; }
-    currentUser = user;
-    document.getElementById('login-screen').style.display = 'none';
-    document.getElementById('app-container').style.display = 'flex';
-    document.getElementById('user-label').textContent = `👤 ${user.usuario} (${user.tipo})`;
-    document.getElementById('nav-admin').style.display = user.tipo === 'admin' ? '' : 'none';
-    // Reset to dashboard on login
-    document.querySelectorAll('.sidebar a').forEach(l => l.classList.remove('active'));
-    document.querySelector('[data-page="dashboard"]').classList.add('active');
-    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-    document.getElementById('page-dashboard').classList.add('active');
-    logActivity('Login'); await saveDados();
-    renderDashboard();
+function mostrarLogin() {
+    $('app-container').style.display = 'none';
+    $('login-screen').style.display = 'flex';
+    $('form-login').reset();
+    $('login-error').textContent = erroLoginPendente;
+    $('login-error').style.display = erroLoginPendente ? 'block' : 'none';
+    erroLoginPendente = '';
+}
+
+function mostrarApp() {
+    $('login-screen').style.display = 'none';
+    $('app-container').style.display = 'flex';
+    $('user-label').textContent = `👤 ${currentUser.nome || currentUser.email} (${currentUser.tipo})`;
+    $('nav-admin').style.display = currentUser.tipo === 'admin' ? '' : 'none';
+    irPara('dashboard');
+}
+
+onAuthStateChanged(auth, async user => {
+    pararListeners.forEach(f => f());
+    pararListeners = [];
+    dados = { alunos: [], pagamentos: [], gastos: [] };
+    currentUser = null;
+    if (!user) { mostrarLogin(); return; }
+
+    let perfil = null;
+    try {
+        const snap = await getDoc(doc(db, 'usuarios', user.uid));
+        if (snap.exists()) perfil = snap.data();
+    } catch (e) { console.error('perfil', e); }
+
+    if (!perfil) {
+        erroLoginPendente = 'Este e-mail não tem acesso ao sistema. Fale com o administrador.';
+        await signOut(auth);
+        return;
+    }
+    currentUser = { uid: user.uid, email: user.email, nome: perfil.nome, tipo: perfil.tipo };
+    if (acabouDeEntrar) { logActivity('Login'); acabouDeEntrar = false; }
+    iniciarListeners();
+    mostrarApp();
 });
 
-document.getElementById('btn-logout').onclick = () => {
-    currentUser = null;
-    document.getElementById('app-container').style.display = 'none';
-    document.getElementById('login-screen').style.display = 'flex';
-    document.getElementById('form-login').reset();
-    document.getElementById('login-error').style.display = 'none';
+$('form-login').addEventListener('submit', async e => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    $('login-error').style.display = 'none';
+    try {
+        acabouDeEntrar = true;
+        await signInWithEmailAndPassword(auth, String(fd.get('email')).trim(), fd.get('senha'));
+    } catch (err) {
+        acabouDeEntrar = false;
+        console.error(err);
+        $('login-error').textContent = err.code === 'auth/too-many-requests'
+            ? 'Muitas tentativas. Aguarde alguns minutos ou redefina a senha.'
+            : 'E-mail ou senha incorretos.';
+        $('login-error').style.display = 'block';
+    }
+});
+
+$('btn-esqueci').onclick = async e => {
+    e.preventDefault();
+    const email = String(new FormData($('form-login')).get('email') || '').trim();
+    if (!email) return alert('Digite seu e-mail no campo acima e clique de novo em "Esqueci minha senha".');
+    try { await sendPasswordResetEmail(auth, email); } catch (err) { console.error(err); }
+    alert('Se este e-mail tiver acesso, você vai receber um link para criar uma nova senha. Confira também o spam.');
 };
 
-// --- Navigation ---
+$('btn-logout').onclick = () => signOut(auth);
+
+// --- Dados em tempo real ---
+function iniciarListeners() {
+    const ordenar = {
+        alunos: l => l.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')),
+        gastos: l => l.sort((a, b) => (b.data || '').localeCompare(a.data || '')),
+        pagamentos: l => l,
+    };
+    pararListeners = Object.keys(ordenar).map(col => onSnapshot(collection(db, col), snap => {
+        dados[col] = ordenar[col](snap.docs.map(d => ({ id: d.id, ...d.data() })));
+        renderPaginaAtual();
+    }, mostrarErro));
+}
+
+// --- Navegação ---
+const renderizadores = {
+    dashboard: () => renderDashboard(),
+    alunos: () => renderAlunos(),
+    mensalidades: () => renderMensalidades(),
+    gastos: () => renderGastos(),
+    admin: () => renderAdmin(),
+};
+
+function paginaAtual() { return document.querySelector('.sidebar a.active')?.dataset.page; }
+function renderPaginaAtual() { const p = paginaAtual(); if (p && p !== 'admin') renderizadores[p]?.(); }
+
+function irPara(page) {
+    document.querySelectorAll('.sidebar a').forEach(l => l.classList.toggle('active', l.dataset.page === page));
+    document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
+    renderizadores[page]?.();
+}
+
 document.querySelectorAll('.sidebar a').forEach(link => {
-    link.addEventListener('click', e => {
-        e.preventDefault();
-        document.querySelectorAll('.sidebar a').forEach(l => l.classList.remove('active'));
-        link.classList.add('active');
-        document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-        document.getElementById('page-' + link.dataset.page).classList.add('active');
-        if (link.dataset.page === 'dashboard') renderDashboard();
-        if (link.dataset.page === 'alunos') renderAlunos();
-        if (link.dataset.page === 'mensalidades') renderMensalidades();
-        if (link.dataset.page === 'gastos') renderGastos();
-        if (link.dataset.page === 'admin') renderAdmin();
-    });
+    link.addEventListener('click', e => { e.preventDefault(); irPara(link.dataset.page); });
 });
 
 // --- Modal ---
-const modalOverlay = document.getElementById('modal-overlay');
-const modalContent = document.getElementById('modal-content');
+const modalOverlay = $('modal-overlay');
+const modalContent = $('modal-content');
 function openModal(html) { modalContent.innerHTML = html; modalOverlay.classList.add('active'); }
 function closeModal() { modalOverlay.classList.remove('active'); }
-document.getElementById('modal-close').onclick = closeModal;
+$('modal-close').onclick = closeModal;
 modalOverlay.addEventListener('click', e => { if (e.target === modalOverlay) closeModal(); });
 
-// --- Admin ---
-document.getElementById('btn-add-user').onclick = () => openModal(`
+// --- Administração: usuários ---
+$('btn-add-user').onclick = () => openModal(`
     <h2>Novo Usuário</h2>
     <form id="form-new-user">
-        <div class="form-group"><label>Usuário</label><input name="usuario" required></div>
-        <div class="form-group"><label>Senha</label><input name="senha" type="password" required></div>
+        <div class="form-group"><label>Nome</label><input name="nome" required maxlength="80"></div>
+        <div class="form-group"><label>E-mail</label><input name="email" type="email" required></div>
         <div class="form-group"><label>Tipo</label><select name="tipo"><option value="usuario">Usuário</option><option value="admin">Admin</option></select></div>
+        <p style="color:#888;font-size:0.85em;margin-bottom:12px;">A pessoa recebe um e-mail com um link para criar a própria senha.</p>
         <button class="btn" type="submit">Criar</button>
     </form>
 `);
 
-function renderAdmin() {
-    const tbody = document.querySelector('#table-users tbody');
-    tbody.innerHTML = dados.usuarios.map(u => `<tr>
-        <td>${u.usuario}</td><td><span class="badge ${u.tipo==='admin'?'badge-pago':'badge-pendente'}">${u.tipo}</span></td>
-        <td>${u.id !== '1' ? `<button class="btn btn-sm btn-gray" onclick="deleteUser('${u.id}')">Excluir</button> <button class="btn btn-sm btn-green" onclick="resetSenha('${u.id}')">Reset Senha</button>` : '<em>conta master</em>'}</td>
-    </tr>`).join('');
-
-    document.getElementById('activity-log').innerHTML = dados.logs.slice().reverse().slice(0, 50).map(l =>
-        `<div style="padding:5px 0;border-bottom:1px solid #2a2a4a;font-size:0.85em;"><strong>${l.usuario}</strong> — ${l.action} <span style="color:#666;float:right;">${l.timestamp}</span></div>`
-    ).join('');
+async function criarUsuario(nome, email, tipo) {
+    const senhaTemporaria = Array.from(crypto.getRandomValues(new Uint8Array(24)), b => b.toString(16).padStart(2, '0')).join('') + 'Aa1!';
+    let cred;
+    try {
+        cred = await createUserWithEmailAndPassword(authSecundario, email, senhaTemporaria);
+    } catch (e) {
+        if (e.code === 'auth/email-already-in-use') {
+            throw new Error('Este e-mail já tem uma conta no Firebase. Exclua essa conta no Console do Firebase (Authentication → Users) e tente de novo.');
+        }
+        if (e.code === 'auth/operation-not-allowed' || e.code === 'auth/admin-restricted-operation') {
+            throw new Error('A criação de contas está desativada no Firebase. Veja o passo 3 do SETUP-FIREBASE.md.');
+        }
+        if (e.code === 'auth/invalid-email') throw new Error('E-mail inválido.');
+        throw e;
+    } finally {
+        signOut(authSecundario).catch(() => {});
+    }
+    await setDoc(doc(db, 'usuarios', cred.user.uid), { nome, email, tipo, criadoEm: serverTimestamp() });
+    await sendPasswordResetEmail(auth, email);
 }
 
-window.deleteUser = async id => {
-    if (!confirm('Excluir este usuário?')) return;
-    dados.usuarios = dados.usuarios.filter(u => u.id !== id);
-    logActivity(`Excluiu usuário`);
-    await saveDados();
-    renderAdmin();
-};
-
-window.resetSenha = id => {
-    const novaSenha = prompt('Digite a nova senha para este usuário:');
-    if (!novaSenha) return;
-    const user = dados.usuarios.find(u => u.id === id);
-    if (user) { user.senha = novaSenha; logActivity(`Reset senha de ${user.usuario}`); saveDados(); alert('Senha alterada!'); }
-};
-
-// VIP password change
-document.getElementById('form-change-vip').addEventListener('submit', async e => {
+document.addEventListener('submit', async e => {
+    if (e.target.id !== 'form-new-user') return;
     e.preventDefault();
     const fd = new FormData(e.target);
-    if (fd.get('senhaAtual') !== dados.senhaVIP) return alert('Senha VIP atual incorreta!');
-    dados.senhaVIP = fd.get('novaSenha');
-    logActivity('Alterou senha VIP');
-    await saveDados();
-    alert('Senha VIP alterada com sucesso!');
-    e.target.reset();
-});
-
-// New user form
-document.addEventListener('submit', async e => {
-    if (e.target.id === 'form-new-user') {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        if (dados.usuarios.some(u => u.usuario === fd.get('usuario'))) return alert('Usuário já existe!');
-        dados.usuarios.push({ id: Date.now().toString(), usuario: fd.get('usuario'), senha: fd.get('senha'), tipo: fd.get('tipo') });
-        logActivity(`Criou usuário: ${fd.get('usuario')}`);
-        await saveDados();
+    const nome = String(fd.get('nome')).trim();
+    const email = String(fd.get('email')).trim().toLowerCase();
+    const tipo = fd.get('tipo') === 'admin' ? 'admin' : 'usuario';
+    const botao = e.target.querySelector('button');
+    botao.disabled = true; botao.textContent = 'Criando...';
+    try {
+        await criarUsuario(nome, email, tipo);
+        logActivity(`Criou usuário: ${email} (${tipo})`);
         closeModal();
+        alert(`Usuário criado. ${email} vai receber um e-mail para criar a senha.`);
         renderAdmin();
+    } catch (err) {
+        mostrarErro(err);
+        botao.disabled = false; botao.textContent = 'Criar';
     }
 });
+
+let usuariosCache = [];
+
+async function renderAdmin() {
+    if (currentUser?.tipo !== 'admin') return;
+    const tbody = document.querySelector('#table-users tbody');
+    try {
+        const snap = await getDocs(collection(db, 'usuarios'));
+        usuariosCache = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
+        tbody.innerHTML = usuariosCache.map(u => `<tr>
+            <td>${esc(u.nome)}</td><td>${esc(u.email)}</td>
+            <td><span class="badge ${u.tipo === 'admin' ? 'badge-pago' : 'badge-pendente'}">${esc(u.tipo)}</span></td>
+            <td>${u.id === currentUser.uid ? '<em>você</em>' : `
+                <button class="btn btn-sm btn-green" data-acao="tipo" data-id="${esc(u.id)}">${u.tipo === 'admin' ? 'Tornar usuário' : 'Tornar admin'}</button>
+                <button class="btn btn-sm btn-green" data-acao="senha" data-id="${esc(u.id)}">Enviar link de senha</button>
+                <button class="btn btn-sm btn-gray" data-acao="remover" data-id="${esc(u.id)}">Remover acesso</button>`}</td>
+        </tr>`).join('');
+    } catch (e) { mostrarErro(e); }
+
+    try {
+        const logs = await getDocs(query(collection(db, 'logs'), orderBy('criadoEm', 'desc'), limit(50)));
+        $('activity-log').innerHTML = logs.docs.map(d => {
+            const l = d.data();
+            const quando = l.criadoEm?.toDate ? l.criadoEm.toDate().toLocaleString('pt-BR') : '';
+            return `<div style="padding:5px 0;border-bottom:1px solid #2a2a4a;font-size:0.85em;"><strong>${esc(l.usuario)}</strong> — ${esc(l.action)} <span style="color:#666;float:right;">${esc(quando)}</span></div>`;
+        }).join('');
+    } catch (e) { console.error('logs', e); }
+
+    const temLocal = Boolean(localStorage.getItem('associacao-taichi-dados'));
+    $('btn-import-local').style.display = temLocal ? '' : 'none';
+}
+
+$('table-users').addEventListener('click', async e => {
+    const btn = e.target.closest('button[data-acao]');
+    if (!btn) return;
+    const u = usuariosCache.find(x => x.id === btn.dataset.id);
+    if (!u) return;
+    try {
+        if (btn.dataset.acao === 'tipo') {
+            const novo = u.tipo === 'admin' ? 'usuario' : 'admin';
+            if (!confirm(`Mudar ${u.email} para ${novo}?`)) return;
+            await updateDoc(doc(db, 'usuarios', u.id), { tipo: novo });
+            logActivity(`Mudou ${u.email} para ${novo}`);
+        }
+        if (btn.dataset.acao === 'senha') {
+            await sendPasswordResetEmail(auth, u.email);
+            logActivity(`Enviou link de senha para ${u.email}`);
+            alert(`Link enviado para ${u.email}.`);
+        }
+        if (btn.dataset.acao === 'remover') {
+            if (!confirm(`Remover o acesso de ${u.email}? A pessoa não vai mais conseguir entrar.`)) return;
+            await deleteDoc(doc(db, 'usuarios', u.id));
+            logActivity(`Removeu acesso de ${u.email}`);
+        }
+        renderAdmin();
+    } catch (err) { mostrarErro(err); }
+});
+
+// --- Administração: importar backup do app antigo ---
+async function importarBackup(backup) {
+    const ops = [];
+    const idSeguro = id => String(id).replace(/[/.]/g, '-');
+    const alunoIds = new Map();
+    (backup.alunos || []).forEach(a => {
+        if (!a?.nome) return;
+        const id = idSeguro(a.id || novoId());
+        alunoIds.set(String(a.id), id);
+        ops.push({ col: 'alunos', id, data: limparAluno(a) });
+    });
+    (backup.gastos || []).forEach(g => {
+        if (!g?.descricao) return;
+        ops.push({ col: 'gastos', id: idSeguro(g.id || novoId()), data: limparGasto(g) });
+    });
+
+    let comprovantesIgnorados = 0;
+    const comprovantes = backup.comprovantes || {};
+    const pagamentos = [];
+    for (const p of backup.pagamentos || []) {
+        const alunoId = alunoIds.get(String(p.alunoId));
+        if (!alunoId || !/^\d{4}-\d{2}$/.test(p.mes || '')) continue;
+        const pag = { alunoId, mes: p.mes, dataPagamento: String(p.dataPagamento || '').slice(0, 10) };
+        const comp = p.comprovanteId && comprovantes[p.comprovanteId];
+        if (comp?.data) {
+            if (comp.data.length <= LIMITE_COMPROVANTE && /^data:(image\/[\w.+-]+|application\/pdf);base64,/.test(comp.data)) {
+                pag.comprovanteId = idSeguro(p.comprovanteId);
+                pagamentos.push({ pag, comp: { data: comp.data, name: String(comp.name || '').slice(0, 200), type: String(comp.type || '').slice(0, 100), alunoId, mes: p.mes } });
+            } else {
+                comprovantesIgnorados++;
+                pagamentos.push({ pag });
+            }
+        } else {
+            pagamentos.push({ pag });
+        }
+    }
+    pagamentos.forEach(({ pag }) => ops.push({ col: 'pagamentos', id: pagamentoId(pag.alunoId, pag.mes), data: pag }));
+
+    // Comprovantes são grandes: um por vez, antes dos pagamentos que apontam para eles.
+    for (const { pag, comp } of pagamentos) {
+        if (comp) await setDoc(doc(db, 'comprovantes', pag.comprovanteId), comp);
+    }
+    await gravarEmLotes(ops);
+    return { alunos: alunoIds.size, gastos: (backup.gastos || []).length, pagamentos: pagamentos.length, comprovantesIgnorados };
+}
+
+async function executarImportacaoBackup(texto, origem) {
+    let backup;
+    try { backup = JSON.parse(texto); } catch { return alert('Arquivo inválido: não é um JSON.'); }
+    if (!confirm(`Importar ${backup.alunos?.length || 0} alunos, ${backup.pagamentos?.length || 0} pagamentos e ${backup.gastos?.length || 0} gastos? Itens com o mesmo ID serão substituídos. Usuários e senhas do app antigo não são importados.`)) return;
+    try {
+        const r = await importarBackup(backup);
+        logActivity(`Importou backup (${origem}): ${r.alunos} alunos, ${r.pagamentos} pagamentos, ${r.gastos} gastos`);
+        alert(`Importado: ${r.alunos} alunos, ${r.pagamentos} pagamentos, ${r.gastos} gastos.` +
+            (r.comprovantesIgnorados ? `\n${r.comprovantesIgnorados} comprovantes eram grandes demais e não foram importados.` : ''));
+    } catch (e) { mostrarErro(e); }
+}
+
+$('btn-import-backup').onclick = () => {
+    const file = $('backup-file').files[0];
+    if (!file) return alert('Selecione o arquivo dados.json');
+    file.text().then(t => executarImportacaoBackup(t, 'arquivo'));
+};
+
+$('btn-import-local').onclick = () => executarImportacaoBackup(localStorage.getItem('associacao-taichi-dados'), 'navegador');
 
 // --- Alunos ---
-document.getElementById('btn-add-aluno').onclick = () => openModal(`
-    <h2>Novo Aluno</h2>
-    <form id="form-aluno">
-        <div class="form-group"><label>Nome</label><input name="nome" required></div>
-        <div class="form-group"><label>Telefone</label><input name="telefone"></div>
-        <div class="form-group"><label>Modalidades</label>
-            <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:5px;">
-                <label><input type="checkbox" name="modalidades" value="Kung Fu"> Kung Fu</label>
-                <label><input type="checkbox" name="modalidades" value="Taichi"> Taichi</label>
-                <label><input type="checkbox" name="modalidades" value="Yoga"> Yoga</label>
-                <label><input type="checkbox" name="modalidades" value="Karate"> Karate</label>
+function opcoesModalidades(selecionadas = []) {
+    return ['Kung Fu', 'Taichi', 'Yoga', 'Karate'].map(m =>
+        `<label><input type="checkbox" name="modalidades" value="${m}" ${selecionadas.includes(m) ? 'checked' : ''}> ${m}</label>`).join('');
+}
+function opcoesPlano(atual = 'Mensal') {
+    return ['Mensal', 'Trimestral', 'Semestral', 'Anual'].map(p => `<option ${p === atual ? 'selected' : ''}>${p}</option>`).join('');
+}
+function formAluno(a = {}) {
+    return `
+        <h2>${a.id ? 'Editar' : 'Novo'} Aluno</h2>
+        <form id="form-aluno">
+            <input type="hidden" name="id" value="${esc(a.id || '')}">
+            <div class="form-group"><label>Nome</label><input name="nome" value="${esc(a.nome || '')}" required maxlength="120"></div>
+            <div class="form-group"><label>Telefone</label><input name="telefone" value="${esc(a.telefone || '')}" maxlength="40"></div>
+            <div class="form-group"><label>Modalidades</label>
+                <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:5px;">${opcoesModalidades(a.modalidades || [])}</div>
             </div>
-        </div>
-        <div class="form-group"><label>Plano</label><select name="plano"><option>Mensal</option><option>Trimestral</option><option>Semestral</option><option>Anual</option></select></div>
-        <div class="form-group"><label>Valor (R$)</label><input name="valor" type="number" step="0.01" required></div>
-        <button class="btn" type="submit">Salvar</button>
-    </form>
-`);
+            <div class="form-group"><label>Plano</label><select name="plano">${opcoesPlano(a.plano)}</select></div>
+            <div class="form-group"><label>Valor (R$)</label><input name="valor" type="number" step="0.01" min="0" value="${esc(a.valor ?? '')}" required></div>
+            <button class="btn" type="submit">Salvar</button>
+        </form>`;
+}
 
-document.addEventListener('submit', async e => {
-    if (e.target.id === 'form-aluno') {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        const modalidades = fd.getAll('modalidades');
-        dados.alunos.push({ id: Date.now().toString(), nome: fd.get('nome'), telefone: fd.get('telefone'), modalidades, plano: fd.get('plano'), valor: parseFloat(fd.get('valor')) });
-        logActivity(`Cadastrou aluno: ${fd.get('nome')}`);
-        await saveDados();
-        closeModal();
-        renderAlunos();
-    }
-    if (e.target.id === 'form-gasto') {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        dados.gastos.push({ id: Date.now().toString(), descricao: fd.get('descricao'), valor: parseFloat(fd.get('valor')), data: fd.get('data'), categoria: fd.get('categoria') });
-        logActivity(`Adicionou gasto: ${fd.get('descricao')}`);
-        await saveDados();
-        closeModal();
-        renderGastos();
-    }
-    if (e.target.id === 'form-pagamento') {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        const pag = { alunoId: fd.get('alunoId'), mes: fd.get('mes'), dataPagamento: fd.get('dataPagamento') };
-        const aluno = dados.alunos.find(a => a.id === fd.get('alunoId'));
-        const file = e.target.querySelector('[name=comprovante]').files[0];
-        if (file) {
-            const reader = new FileReader();
-            reader.onload = async () => {
-                const compId = 'comp_' + Date.now();
-                dados.comprovantes[compId] = { data: reader.result, name: file.name, type: file.type };
-                pag.comprovanteId = compId;
-                dados.pagamentos.push(pag);
-                logActivity(`Registrou pgto: ${aluno?.nome || ''} - ${fd.get('mes')}`);
-                await saveDados();
-                closeModal();
-                renderMensalidades();
-            };
-            reader.readAsDataURL(file);
-            return;
-        }
-        dados.pagamentos.push(pag);
-        logActivity(`Registrou pgto: ${aluno?.nome || ''} - ${fd.get('mes')}`);
-        await saveDados();
-        closeModal();
-        renderMensalidades();
-    }
-});
+$('btn-add-aluno').onclick = () => openModal(formAluno());
 
 function renderAlunos() {
     const tbody = document.querySelector('#table-alunos tbody');
     tbody.innerHTML = dados.alunos.map(a => `<tr>
-        <td>${a.nome}</td><td>${a.telefone || '-'}</td><td>${(a.modalidades || []).join(', ') || '-'}</td><td>${a.plano}</td><td>R$ ${a.valor.toFixed(2)}</td>
-        <td><button class="btn btn-sm btn-green" onclick="editAluno('${a.id}')">Editar</button> <button class="btn btn-sm btn-gray" onclick="deleteAluno('${a.id}')">Excluir</button></td>
+        <td>${esc(a.nome)}</td><td>${esc(a.telefone || '-')}</td><td>${esc((a.modalidades || []).join(', ') || '-')}</td><td>${esc(a.plano)}</td><td>R$ ${brl(a.valor)}</td>
+        <td><button class="btn btn-sm btn-green" onclick="editAluno('${esc(a.id)}')">Editar</button>
+            ${currentUser?.tipo === 'admin' ? `<button class="btn btn-sm btn-gray" onclick="deleteAluno('${esc(a.id)}')">Excluir</button>` : ''}</td>
     </tr>`).join('');
 }
 
 window.editAluno = id => {
     const a = dados.alunos.find(x => x.id === id);
-    if (!a) return;
-    const mods = a.modalidades || [];
-    openModal(`
-        <h2>Editar Aluno</h2>
-        <form id="form-edit-aluno">
-            <input type="hidden" name="id" value="${a.id}">
-            <div class="form-group"><label>Nome</label><input name="nome" value="${a.nome}" required></div>
-            <div class="form-group"><label>Telefone</label><input name="telefone" value="${a.telefone || ''}"></div>
-            <div class="form-group"><label>Modalidades</label>
-                <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:5px;">
-                    <label><input type="checkbox" name="modalidades" value="Kung Fu" ${mods.includes('Kung Fu')?'checked':''}> Kung Fu</label>
-                    <label><input type="checkbox" name="modalidades" value="Taichi" ${mods.includes('Taichi')?'checked':''}> Taichi</label>
-                    <label><input type="checkbox" name="modalidades" value="Yoga" ${mods.includes('Yoga')?'checked':''}> Yoga</label>
-                    <label><input type="checkbox" name="modalidades" value="Karate" ${mods.includes('Karate')?'checked':''}> Karate</label>
-                </div>
-            </div>
-            <div class="form-group"><label>Plano</label><select name="plano"><option ${a.plano==='Mensal'?'selected':''}>Mensal</option><option ${a.plano==='Trimestral'?'selected':''}>Trimestral</option><option ${a.plano==='Semestral'?'selected':''}>Semestral</option><option ${a.plano==='Anual'?'selected':''}>Anual</option></select></div>
-            <div class="form-group"><label>Valor (R$)</label><input name="valor" type="number" step="0.01" value="${a.valor}" required></div>
-            <button class="btn" type="submit">Salvar</button>
-        </form>
-    `);
+    if (a) openModal(formAluno(a));
 };
 
 window.deleteAluno = async id => {
     if (currentUser.tipo !== 'admin') return alert('Apenas administradores podem excluir alunos.');
     if (!confirm('Excluir este aluno?')) return;
     const aluno = dados.alunos.find(a => a.id === id);
-    dados.alunos = dados.alunos.filter(a => a.id !== id);
-    logActivity(`Excluiu aluno: ${aluno?.nome || ''}`);
-    await saveDados();
-    renderAlunos();
+    try {
+        await deleteDoc(doc(db, 'alunos', id));
+        logActivity(`Excluiu aluno: ${aluno?.nome || ''}`);
+    } catch (e) { mostrarErro(e); }
 };
 
+// --- Formulários (aluno, gasto, pagamento) ---
 document.addEventListener('submit', async e => {
-    if (e.target.id === 'form-edit-aluno') {
-        e.preventDefault();
-        const fd = new FormData(e.target);
-        const id = fd.get('id');
-        const aluno = dados.alunos.find(a => a.id === id);
-        if (aluno) {
-            aluno.nome = fd.get('nome');
-            aluno.telefone = fd.get('telefone');
-            aluno.modalidades = fd.getAll('modalidades');
-            aluno.plano = fd.get('plano');
-            aluno.valor = parseFloat(fd.get('valor'));
-            logActivity(`Editou aluno: ${aluno.nome}`);
-            await saveDados();
+    const id = e.target.id;
+    if (!['form-aluno', 'form-gasto', 'form-pagamento'].includes(id)) return;
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const botao = e.target.querySelector('button[type=submit]');
+    botao.disabled = true;
+    try {
+        if (id === 'form-aluno') {
+            const existente = fd.get('id');
+            const aluno = limparAluno({ nome: fd.get('nome'), telefone: fd.get('telefone'), modalidades: fd.getAll('modalidades'), plano: fd.get('plano'), valor: fd.get('valor') });
+            await setDoc(doc(db, 'alunos', existente || novoId()), aluno);
+            logActivity(`${existente ? 'Editou' : 'Cadastrou'} aluno: ${aluno.nome}`);
+        }
+        if (id === 'form-gasto') {
+            const gasto = limparGasto({ descricao: fd.get('descricao'), valor: fd.get('valor'), data: fd.get('data'), categoria: fd.get('categoria') });
+            await setDoc(doc(db, 'gastos', novoId()), gasto);
+            logActivity(`Adicionou gasto: ${gasto.descricao}`);
+        }
+        if (id === 'form-pagamento') {
+            const alunoId = fd.get('alunoId');
+            const mes = fd.get('mes');
+            const pag = { alunoId, mes, dataPagamento: fd.get('dataPagamento') };
+            const file = e.target.querySelector('[name=comprovante]').files[0];
+            if (file) {
+                botao.textContent = 'Enviando comprovante...';
+                const dataUrl = await prepararComprovante(file);
+                const compId = novoId();
+                await setDoc(doc(db, 'comprovantes', compId), { data: dataUrl, name: file.name.slice(0, 200), type: dataUrl.slice(5, dataUrl.indexOf(';')), alunoId, mes });
+                pag.comprovanteId = compId;
+            }
+            await setDoc(doc(db, 'pagamentos', pagamentoId(alunoId, mes)), pag);
+            const aluno = dados.alunos.find(a => a.id === alunoId);
+            logActivity(`Registrou pgto: ${aluno?.nome || ''} - ${mes}`);
         }
         closeModal();
-        renderAlunos();
+    } catch (err) {
+        mostrarErro(err);
+        botao.disabled = false;
+        if (id === 'form-pagamento') botao.textContent = 'Confirmar';
     }
-}, true);
+});
+
+// --- Comprovantes ---
+// Cada comprovante vira um documento do Firestore (limite de 1 MiB), então imagens são comprimidas.
+const LIMITE_COMPROVANTE = 900_000; // caracteres do data URL
+
+async function prepararComprovante(file) {
+    if (file.type.startsWith('image/')) {
+        const img = await createImageBitmap(file);
+        let lado = 1600;
+        for (let tentativa = 0; tentativa < 8; tentativa++) {
+            const escala = Math.min(1, lado / Math.max(img.width, img.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(img.width * escala);
+            canvas.height = Math.round(img.height * escala);
+            canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+            if (dataUrl.length <= LIMITE_COMPROVANTE) return dataUrl;
+            lado = Math.round(lado * 0.75);
+        }
+        throw new Error('Não foi possível reduzir a imagem. Tente uma foto menor.');
+    }
+    if (file.type !== 'application/pdf') throw new Error('Envie uma imagem ou um PDF.');
+    const dataUrl = await new Promise((ok, falha) => {
+        const r = new FileReader();
+        r.onload = () => ok(r.result);
+        r.onerror = () => falha(r.error);
+        r.readAsDataURL(file);
+    });
+    if (dataUrl.length > LIMITE_COMPROVANTE) throw new Error('PDF muito grande (máximo de 650 KB). Envie uma foto do comprovante.');
+    return dataUrl;
+}
+
+window.viewComprovante = async id => {
+    try {
+        const snap = await getDoc(doc(db, 'comprovantes', id));
+        const comp = snap.data();
+        if (!comp?.data) return alert('Comprovante não encontrado.');
+        if (comp.data.startsWith('data:application/pdf;base64,')) {
+            openModal(`<embed src="${esc(comp.data)}" width="100%" height="500px" type="application/pdf">`);
+        } else if (/^data:image\/[\w.+-]+;base64,/.test(comp.data)) {
+            openModal(`<img src="${esc(comp.data)}" style="width:100%;border-radius:8px;">`);
+        }
+    } catch (e) { mostrarErro(e); }
+};
 
 // --- Mensalidades ---
-function monthKey(date) { return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}`; }
+function monthKey(date) { return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`; }
 function monthLabel(date) { return date.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }); }
 
 function renderMensalidades() {
-    document.getElementById('month-label-mens').textContent = monthLabel(mensMonth);
+    $('month-label-mens').textContent = monthLabel(mensMonth);
     const key = monthKey(mensMonth);
     const tbody = document.querySelector('#table-mensalidades tbody');
-
     tbody.innerHTML = dados.alunos.map(a => {
         const pag = dados.pagamentos.find(p => p.alunoId === a.id && p.mes === key);
         const status = pag ? 'pago' : 'pendente';
         return `<tr>
-            <td>${a.nome}</td>
-            <td>R$ ${a.valor.toFixed(2)}</td>
-            <td><span class="badge badge-${status}">${status === 'pago' ? 'Pago' : 'Pendente'}</span></td>
-            <td>${pag ? pag.dataPagamento : '-'}</td>
-            <td>${pag && pag.comprovanteId ? `<img class="comprovante-thumb" onclick="viewComprovante('${pag.comprovanteId}')" src="${dados.comprovantes[pag.comprovanteId]?.data || ''}">` : '-'}</td>
-            <td>${!pag ? `<button class="btn btn-sm btn-green" onclick="marcarPago('${a.id}','${key}')">Registrar Pgto</button>` : `<button class="btn btn-sm btn-gray" onclick="cancelarPago('${a.id}','${key}')">Cancelar</button>`}</td>
+            <td>${esc(a.nome)}</td>
+            <td>R$ ${brl(a.valor)}</td>
+            <td><span class="badge badge-${status}">${pag ? 'Pago' : 'Pendente'}</span></td>
+            <td>${esc(pag ? pag.dataPagamento : '-')}</td>
+            <td>${pag?.comprovanteId ? `<button class="btn btn-sm btn-gray" onclick="viewComprovante('${esc(pag.comprovanteId)}')">📎 Ver</button>` : '-'}</td>
+            <td>${!pag ? `<button class="btn btn-sm btn-green" onclick="marcarPago('${esc(a.id)}','${key}')">Registrar Pgto</button>` : `<button class="btn btn-sm btn-gray" onclick="cancelarPago('${esc(a.id)}','${key}')">Cancelar</button>`}</td>
         </tr>`;
     }).join('');
 }
@@ -315,8 +548,8 @@ function renderMensalidades() {
 window.marcarPago = (alunoId, mes) => openModal(`
     <h2>Registrar Pagamento</h2>
     <form id="form-pagamento">
-        <input type="hidden" name="alunoId" value="${alunoId}">
-        <input type="hidden" name="mes" value="${mes}">
+        <input type="hidden" name="alunoId" value="${esc(alunoId)}">
+        <input type="hidden" name="mes" value="${esc(mes)}">
         <div class="form-group"><label>Data do Pagamento</label><input name="dataPagamento" type="date" required></div>
         <div class="form-group"><label>Comprovante (imagem/PDF)</label><input name="comprovante" type="file" accept="image/*,.pdf"></div>
         <button class="btn btn-green" type="submit">Confirmar</button>
@@ -326,31 +559,23 @@ window.marcarPago = (alunoId, mes) => openModal(`
 window.cancelarPago = async (alunoId, mes) => {
     if (!confirm('Cancelar este pagamento?')) return;
     const aluno = dados.alunos.find(a => a.id === alunoId);
-    dados.pagamentos = dados.pagamentos.filter(p => !(p.alunoId === alunoId && p.mes === mes));
-    logActivity(`Cancelou pgto: ${aluno?.nome || ''} - ${mes}`);
-    await saveDados();
-    renderMensalidades();
+    const pag = dados.pagamentos.find(p => p.alunoId === alunoId && p.mes === mes);
+    try {
+        await deleteDoc(doc(db, 'pagamentos', pag?.id || pagamentoId(alunoId, mes)));
+        if (pag?.comprovanteId) await deleteDoc(doc(db, 'comprovantes', pag.comprovanteId)).catch(e => console.error(e));
+        logActivity(`Cancelou pgto: ${aluno?.nome || ''} - ${mes}`);
+    } catch (e) { mostrarErro(e); }
 };
 
-window.viewComprovante = (key) => {
-    const comp = dados.comprovantes[key];
-    if (!comp) return;
-    if (comp.type === 'application/pdf') {
-        openModal(`<embed src="${comp.data}" width="100%" height="500px" type="application/pdf">`);
-    } else {
-        openModal(`<img src="${comp.data}" style="width:100%;border-radius:8px;">`);
-    }
-};
-
-document.getElementById('prev-month-mens').onclick = () => { mensMonth.setMonth(mensMonth.getMonth()-1); renderMensalidades(); };
-document.getElementById('next-month-mens').onclick = () => { mensMonth.setMonth(mensMonth.getMonth()+1); renderMensalidades(); };
+$('prev-month-mens').onclick = () => { mensMonth.setMonth(mensMonth.getMonth() - 1); renderMensalidades(); };
+$('next-month-mens').onclick = () => { mensMonth.setMonth(mensMonth.getMonth() + 1); renderMensalidades(); };
 
 // --- Gastos ---
-document.getElementById('btn-add-gasto').onclick = () => openModal(`
+$('btn-add-gasto').onclick = () => openModal(`
     <h2>Novo Gasto</h2>
     <form id="form-gasto">
-        <div class="form-group"><label>Descrição</label><input name="descricao" required></div>
-        <div class="form-group"><label>Valor (R$)</label><input name="valor" type="number" step="0.01" required></div>
+        <div class="form-group"><label>Descrição</label><input name="descricao" required maxlength="200"></div>
+        <div class="form-group"><label>Valor (R$)</label><input name="valor" type="number" step="0.01" min="0" required></div>
         <div class="form-group"><label>Data</label><input name="data" type="date" required></div>
         <div class="form-group"><label>Categoria</label><select name="categoria"><option>Aluguel</option><option>Energia</option><option>Água</option><option>Material</option><option>Manutenção</option><option>Outros</option></select></div>
         <button class="btn" type="submit">Salvar</button>
@@ -360,19 +585,20 @@ document.getElementById('btn-add-gasto').onclick = () => openModal(`
 function renderGastos() {
     const tbody = document.querySelector('#table-gastos tbody');
     tbody.innerHTML = dados.gastos.map(g => `<tr>
-        <td>${g.descricao}</td><td>R$ ${g.valor.toFixed(2)}</td><td>${g.data}</td><td>${g.categoria}</td>
-        <td><button class="btn btn-sm btn-gray" onclick="deleteGasto('${g.id}')">Excluir</button></td>
+        <td>${esc(g.descricao)}</td><td>R$ ${brl(g.valor)}</td><td>${esc(g.data)}</td><td>${esc(g.categoria)}</td>
+        <td><button class="btn btn-sm btn-gray" onclick="deleteGasto('${esc(g.id)}')">Excluir</button></td>
     </tr>`).join('');
-    const total = dados.gastos.reduce((s, g) => s + g.valor, 0);
-    document.getElementById('total-gastos').innerHTML = `<strong>Total de Gastos: R$ ${total.toFixed(2)}</strong>`;
+    const total = dados.gastos.reduce((s, g) => s + (Number(g.valor) || 0), 0);
+    $('total-gastos').innerHTML = `<strong>Total de Gastos: R$ ${brl(total)}</strong>`;
 }
 
 window.deleteGasto = async id => {
     if (!confirm('Excluir este gasto?')) return;
-    dados.gastos = dados.gastos.filter(g => g.id !== id);
-    logActivity('Excluiu gasto');
-    await saveDados();
-    renderGastos();
+    const gasto = dados.gastos.find(g => g.id === id);
+    try {
+        await deleteDoc(doc(db, 'gastos', id));
+        logActivity(`Excluiu gasto: ${gasto?.descricao || ''}`);
+    } catch (e) { mostrarErro(e); }
 };
 
 // --- Dashboard ---
@@ -384,32 +610,29 @@ function getAlunosFiltrados() {
 function renderDashboard() {
     const key = monthKey(currentMonth);
     const alunos = getAlunosFiltrados();
-    const pagos = dados.pagamentos.filter(p => p.mes === key && alunos.find(a => a.id === p.alunoId)).length;
+    const pagosDoMes = dados.pagamentos.filter(p => p.mes === key && alunos.find(a => a.id === p.alunoId));
+    const pagos = pagosDoMes.length;
     const pendentes = alunos.length - pagos;
-    const receita = dados.pagamentos.filter(p => p.mes === key && alunos.find(a => a.id === p.alunoId)).reduce((s, p) => {
-        const al = alunos.find(a => a.id === p.alunoId);
-        return s + (al ? al.valor : 0);
-    }, 0);
-    const totalGastos = dados.gastos.filter(g => g.data && g.data.startsWith(key)).reduce((s, g) => s + g.valor, 0);
+    const receita = pagosDoMes.reduce((s, p) => s + (Number(alunos.find(a => a.id === p.alunoId)?.valor) || 0), 0);
+    const totalGastos = dados.gastos.filter(g => g.data && g.data.startsWith(key)).reduce((s, g) => s + (Number(g.valor) || 0), 0);
 
-    document.getElementById('stats').innerHTML = `
+    $('stats').innerHTML = `
         <div class="stat-card"><div class="number">${alunos.length}</div><div class="label">Alunos</div></div>
         <div class="stat-card"><div class="number" style="color:#27ae60">${pagos}</div><div class="label">Pagos</div></div>
         <div class="stat-card"><div class="number">${pendentes}</div><div class="label">Pendentes</div></div>
-        <div class="stat-card"><div class="number" style="color:#27ae60">R$ ${receita.toFixed(2)}</div><div class="label">Receita</div></div>
-        <div class="stat-card"><div class="number" style="color:#f39c12">R$ ${totalGastos.toFixed(2)}</div><div class="label">Gastos</div></div>
+        <div class="stat-card"><div class="number" style="color:#27ae60">R$ ${brl(receita)}</div><div class="label">Receita</div></div>
+        <div class="stat-card"><div class="number" style="color:#f39c12">R$ ${brl(totalGastos)}</div><div class="label">Gastos</div></div>
     `;
 
-    document.getElementById('current-month-label').textContent = monthLabel(currentMonth);
-    document.getElementById('dashboard-grid').innerHTML = alunos.map(a => {
+    $('current-month-label').textContent = monthLabel(currentMonth);
+    $('dashboard-grid').innerHTML = alunos.map(a => {
         const pag = dados.pagamentos.find(p => p.alunoId === a.id && p.mes === key);
         const status = pag ? 'pago' : 'pendente';
-        return `<div class="grid-card ${status}"><div class="name">${a.nome}</div><div class="status">${status === 'pago' ? '✅ Pago' : '❌ Pendente'}</div></div>`;
+        return `<div class="grid-card ${status}"><div class="name">${esc(a.nome)}</div><div class="status">${pag ? '✅ Pago' : '❌ Pendente'}</div></div>`;
     }).join('');
     renderChart();
 }
 
-// --- Filter buttons ---
 document.querySelectorAll('.filter-btn').forEach(btn => {
     btn.addEventListener('click', () => {
         document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
@@ -419,26 +642,19 @@ document.querySelectorAll('.filter-btn').forEach(btn => {
     });
 });
 
-// --- Chart ---
+// --- Gráfico ---
 let chartInstance = null;
 function renderChart() {
-    const ctx = document.getElementById('chart-receita-gastos');
+    const ctx = $('chart-receita-gastos');
     if (!ctx) return;
-    const labels = [];
-    const receitas = [];
-    const despesas = [];
+    const labels = [], receitas = [], despesas = [];
     const now = new Date();
     for (let i = 5; i >= 0; i--) {
         const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
         const key = monthKey(d);
         labels.push(d.toLocaleDateString('pt-BR', { month: 'short', year: '2-digit' }));
-        const rec = dados.pagamentos.filter(p => p.mes === key).reduce((s, p) => {
-            const al = dados.alunos.find(a => a.id === p.alunoId);
-            return s + (al ? al.valor : 0);
-        }, 0);
-        const gas = dados.gastos.filter(g => g.data && g.data.startsWith(key)).reduce((s, g) => s + g.valor, 0);
-        receitas.push(rec);
-        despesas.push(gas);
+        receitas.push(dados.pagamentos.filter(p => p.mes === key).reduce((s, p) => s + (Number(dados.alunos.find(a => a.id === p.alunoId)?.valor) || 0), 0));
+        despesas.push(dados.gastos.filter(g => g.data && g.data.startsWith(key)).reduce((s, g) => s + (Number(g.valor) || 0), 0));
     }
     if (chartInstance) chartInstance.destroy();
     chartInstance = new Chart(ctx, {
@@ -462,71 +678,70 @@ function renderChart() {
     });
 }
 
-document.getElementById('prev-month').onclick = () => { currentMonth.setMonth(currentMonth.getMonth()-1); renderDashboard(); };
-document.getElementById('next-month').onclick = () => { currentMonth.setMonth(currentMonth.getMonth()+1); renderDashboard(); };
+$('prev-month').onclick = () => { currentMonth.setMonth(currentMonth.getMonth() - 1); renderDashboard(); };
+$('next-month').onclick = () => { currentMonth.setMonth(currentMonth.getMonth() + 1); renderDashboard(); };
 
-// --- CSV Import ---
-function parseCSV(text) { return text.trim().split('\n').slice(1).map(line => line.split(/[,;]/).map(c => c.trim())); }
-function parseTSV(text) { return text.trim().split('\n').map(line => line.split('\t').map(c => c.trim())); }
-function nomeExiste(nome) { return dados.alunos.some(a => a.nome.toLowerCase().trim() === nome.toLowerCase().trim()); }
-function showImportLog(msg) { document.getElementById('import-log').innerHTML = `<div style="padding:10px;background:#16213e;border-radius:8px;">${msg}</div>`; }
+// --- Importar CSV / Google Sheets ---
+function parseCSV(text) { return text.trim().split(/\r?\n/).slice(1).map(line => line.split(/[,;]/).map(c => c.trim())); }
+function parseTSV(text) { return text.trim().split(/\r?\n/).map(line => line.split('\t').map(c => c.trim())); }
+function showImportLog(msg) { $('import-log').innerHTML = `<div style="padding:10px;background:#16213e;border-radius:8px;">${msg}</div>`; }
 
-function importarAlunos(rows) {
-    let importados = 0, duplicados = 0;
+async function importarAlunos(rows) {
+    const nomes = new Set(dados.alunos.map(a => a.nome.toLowerCase().trim()));
+    const ops = [];
+    let duplicados = 0;
     rows.forEach(([nome, telefone, modalidades, plano, valor]) => {
         if (!nome) return;
-        if (nomeExiste(nome)) { duplicados++; return; }
+        const chave = nome.toLowerCase().trim();
+        if (nomes.has(chave)) { duplicados++; return; }
+        nomes.add(chave);
         const mods = modalidades ? modalidades.split('/').map(m => m.trim()).filter(Boolean) : [];
-        dados.alunos.push({ id: Date.now().toString() + Math.random(), nome, telefone: telefone || '', modalidades: mods, plano: plano || 'Mensal', valor: parseFloat(valor) || 0 });
-        importados++;
+        ops.push({ col: 'alunos', id: novoId(), data: limparAluno({ nome, telefone, modalidades: mods, plano, valor: parseFloat(valor) || 0 }) });
     });
-    return { importados, duplicados };
+    await gravarEmLotes(ops);
+    return { importados: ops.length, duplicados };
 }
 
-document.getElementById('btn-import-sheets').onclick = async () => {
-    const text = document.getElementById('sheets-paste').value;
+function resumoImportacao({ importados, duplicados }) {
+    return `✅ <strong>${importados}</strong> alunos importados. ${duplicados > 0 ? `⚠️ <strong>${duplicados}</strong> ignorados (nome duplicado).` : ''}`;
+}
+
+$('btn-import-sheets').onclick = async () => {
+    const text = $('sheets-paste').value;
     if (!text.trim()) return alert('Cole os dados do Google Sheets primeiro');
     let rows = parseTSV(text);
     if (rows.length > 0 && rows[0][0].toLowerCase().includes('nome')) rows.shift();
-    const { importados, duplicados } = importarAlunos(rows);
-    logActivity(`Importou ${importados} alunos via Sheets`);
-    await saveDados();
-    showImportLog(`✅ <strong>${importados}</strong> alunos importados. ${duplicados > 0 ? `⚠️ <strong>${duplicados}</strong> ignorados (nome duplicado).` : ''}`);
-    document.getElementById('sheets-paste').value = '';
+    try {
+        const r = await importarAlunos(rows);
+        logActivity(`Importou ${r.importados} alunos via Sheets`);
+        showImportLog(resumoImportacao(r));
+        $('sheets-paste').value = '';
+    } catch (e) { mostrarErro(e); }
 };
 
-document.getElementById('btn-import-alunos').onclick = () => {
-    const file = document.getElementById('csv-alunos').files[0];
+$('btn-import-alunos').onclick = async () => {
+    const file = $('csv-alunos').files[0];
     if (!file) return alert('Selecione um arquivo CSV');
-    const reader = new FileReader();
-    reader.onload = async () => {
-        const rows = parseCSV(reader.result);
-        const { importados, duplicados } = importarAlunos(rows);
-        logActivity(`Importou ${importados} alunos via CSV`);
-        await saveDados();
-        showImportLog(`✅ <strong>${importados}</strong> alunos importados. ${duplicados > 0 ? `⚠️ <strong>${duplicados}</strong> ignorados (nome duplicado).` : ''}`);
-    };
-    reader.readAsText(file);
+    try {
+        const r = await importarAlunos(parseCSV(await file.text()));
+        logActivity(`Importou ${r.importados} alunos via CSV`);
+        showImportLog(resumoImportacao(r));
+    } catch (e) { mostrarErro(e); }
 };
 
-document.getElementById('btn-import-gastos').onclick = () => {
-    const file = document.getElementById('csv-gastos').files[0];
+$('btn-import-gastos').onclick = async () => {
+    const file = $('csv-gastos').files[0];
     if (!file) return alert('Selecione um arquivo CSV');
-    const reader = new FileReader();
-    reader.onload = async () => {
-        const rows = parseCSV(reader.result);
-        let count = 0;
-        rows.forEach(([descricao, valor, data, categoria]) => {
-            if (descricao) {
-                let dataFmt = data || '';
-                if (dataFmt.includes('/')) { const [d, m, y] = dataFmt.split('/'); dataFmt = `${y}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`; }
-                dados.gastos.push({ id: Date.now().toString() + Math.random(), descricao, valor: parseFloat(valor) || 0, data: dataFmt, categoria: categoria || 'Outros' });
-                count++;
-            }
+    try {
+        const ops = [];
+        parseCSV(await file.text()).forEach(([descricao, valor, data, categoria]) => {
+            if (!descricao) return;
+            let dataFmt = data || '';
+            if (dataFmt.includes('/')) { const [d, m, y] = dataFmt.split('/'); dataFmt = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`; }
+            ops.push({ col: 'gastos', id: novoId(), data: limparGasto({ descricao, valor: parseFloat(valor) || 0, data: dataFmt, categoria }) });
         });
-        logActivity(`Importou ${count} gastos via CSV`);
-        await saveDados();
-        showImportLog(`✅ <strong>${count}</strong> gastos importados.`);
-    };
-    reader.readAsText(file);
+        await gravarEmLotes(ops);
+        logActivity(`Importou ${ops.length} gastos via CSV`);
+        showImportLog(`✅ <strong>${ops.length}</strong> gastos importados.`);
+    } catch (e) { mostrarErro(e); }
 };

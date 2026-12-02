@@ -1,0 +1,109 @@
+rules_version = '2';
+
+// Regras de acesso do Firestore da Associação Taichi - Yoga - Kung Fu.
+// Só entra quem tem documento em /usuarios/{uid} (criado por um admin no app,
+// ou o primeiro admin, criado manualmente no Console do Firebase).
+// Contas do Firebase Auth sem esse documento não leem nem gravam nada.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function perfil() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
+    }
+
+    function isMembro() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid));
+    }
+
+    function isAdmin() {
+      return isMembro() && perfil().tipo == 'admin';
+    }
+
+    function texto(v, max) {
+      return v is string && v.size() <= max;
+    }
+
+    function validAluno() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['nome', 'telefone', 'modalidades', 'plano', 'valor'])
+        && d.nome is string && d.nome.size() >= 1 && d.nome.size() <= 120
+        && texto(d.telefone, 40)
+        && d.modalidades is list && d.modalidades.size() <= 10
+        && texto(d.plano, 20)
+        && d.valor is number && d.valor >= 0;
+    }
+
+    function validGasto() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['descricao', 'valor', 'data', 'categoria'])
+        && d.descricao is string && d.descricao.size() >= 1 && d.descricao.size() <= 200
+        && d.valor is number
+        && texto(d.data, 10)
+        && texto(d.categoria, 40);
+    }
+
+    function validPagamento() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['alunoId', 'mes', 'dataPagamento', 'comprovanteId'])
+        && texto(d.alunoId, 100)
+        && d.mes is string && d.mes.matches('^[0-9]{4}-[0-9]{2}$')
+        && texto(d.dataPagamento, 10)
+        && (!('comprovanteId' in d) || texto(d.comprovanteId, 100));
+    }
+
+    function validComprovante() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['data', 'name', 'type', 'alunoId', 'mes'])
+        && texto(d.data, 1000000)
+        && texto(d.name, 200)
+        && (d.type == 'application/pdf' || d.type.matches('^image/[a-z0-9.+-]+$'))
+        && texto(d.alunoId, 100)
+        && texto(d.mes, 7);
+    }
+
+    match /alunos/{id} {
+      allow read: if isMembro();
+      allow create, update: if isMembro() && validAluno();
+      allow delete: if isAdmin();
+    }
+
+    match /pagamentos/{id} {
+      allow read, delete: if isMembro();
+      allow create, update: if isMembro() && validPagamento();
+    }
+
+    match /gastos/{id} {
+      allow read, delete: if isMembro();
+      allow create, update: if isMembro() && validGasto();
+    }
+
+    // Comprovantes (imagem/PDF em base64): não são alterados, só criados ou excluídos.
+    match /comprovantes/{id} {
+      allow read, delete: if isMembro();
+      allow create: if isMembro() && validComprovante();
+    }
+
+    // Histórico de atividades: cada um registra só em nome próprio; só o admin lê.
+    match /logs/{id} {
+      allow create: if isMembro()
+        && request.resource.data.keys().hasOnly(['usuario', 'action', 'criadoEm'])
+        && request.resource.data.usuario == request.auth.token.email
+        && texto(request.resource.data.action, 200)
+        && request.resource.data.criadoEm == request.time;
+      allow read: if isAdmin();
+    }
+
+    // Usuários com acesso. O admin não altera nem remove o próprio perfil
+    // (evita ficar sem nenhum admin por engano).
+    match /usuarios/{uid} {
+      allow read: if (request.auth != null && request.auth.uid == uid) || isAdmin();
+      allow create, update: if isAdmin() && request.auth.uid != uid
+        && request.resource.data.keys().hasOnly(['nome', 'email', 'tipo', 'criadoEm'])
+        && texto(request.resource.data.nome, 80)
+        && texto(request.resource.data.email, 200)
+        && request.resource.data.tipo in ['admin', 'usuario'];
+      allow delete: if isAdmin() && request.auth.uid != uid;
+    }
+  }
+}

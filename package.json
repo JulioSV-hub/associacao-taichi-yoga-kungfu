@@ -1,7 +1,7 @@
 {
   "name": "associacao-taichi-yoga-kungfu",
   "version": "1.0.0",
-  "description": "Controle de Mensalidades - Associação Taichi Yoga Kung Fu",
+  "description": "Controle de Mensalidades - Associação Taichi Yoga Kung Fu (app de computador que abre o site)",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
@@ -20,12 +20,7 @@
       "uninstallerIcon": "icon.png"
     },
     "files": [
-      "main.js",
-      "preload.js",
-      "index.html",
-      "style.css",
-      "app.js",
-      "chart.min.js"
+      "main.js"
     ]
   },
   "devDependencies": {

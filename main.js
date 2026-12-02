@@ -1,34 +1,26 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
-const path = require('path');
-const fs = require('fs');
+// App de computador: abre o mesmo site publicado no GitHub Pages numa janela própria.
+// Os dados ficam no Firebase, então é preciso internet.
+const { app, BrowserWindow, shell } = require('electron');
 
-const DATA_FILE = path.join(app.getPath('userData'), 'dados.json');
-
-function loadData() {
-    try { return JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); }
-    catch { return { alunos: [], pagamentos: [], gastos: [], comprovantes: {}, usuarios: [{ id: '1', usuario: 'admin', senha: 'admin123', tipo: 'admin' }], senhaVIP: 'VIP2024', logs: [] }; }
-}
-
-function saveData(data) {
-    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
-}
-
-ipcMain.handle('load-dados', () => loadData());
-ipcMain.handle('save-dados', (_, data) => { saveData(data); return true; });
+const SITE_URL = 'https://juliosv-hub.github.io/associacao-taichi-yoga-kungfu/';
 
 function createWindow() {
     const win = new BrowserWindow({
         width: 1200,
         height: 800,
         title: 'Associação Taichi - Yoga - Kung Fu',
-        webPreferences: {
-            preload: path.join(__dirname, 'preload.js'),
-            contextIsolation: true,
-            nodeIntegration: false
-        }
+        webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
     });
-    win.loadFile('index.html');
     win.setMenuBarVisibility(false);
+    // Links para outros sites abrem no navegador padrão, não dentro do app.
+    win.webContents.setWindowOpenHandler(({ url }) => {
+        if (url.startsWith('https://')) shell.openExternal(url);
+        return { action: 'deny' };
+    });
+    win.webContents.on('will-navigate', (e, url) => {
+        if (!url.startsWith(SITE_URL)) { e.preventDefault(); if (url.startsWith('https://')) shell.openExternal(url); }
+    });
+    win.loadURL(SITE_URL);
 }
 
 app.whenReady().then(createWindow);

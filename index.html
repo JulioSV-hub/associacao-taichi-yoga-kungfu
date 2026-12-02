@@ -13,10 +13,11 @@
             <div class="logo">🥋</div>
             <h1>Associação Taichi - Yoga - Kung Fu</h1>
             <form id="form-login">
-                <div class="form-group"><label>Usuário</label><input name="usuario" required></div>
-                <div class="form-group"><label>Senha</label><input name="senha" type="password" required></div>
+                <div class="form-group"><label>E-mail</label><input name="email" type="email" autocomplete="username" required></div>
+                <div class="form-group"><label>Senha</label><input name="senha" type="password" autocomplete="current-password" required></div>
                 <button class="btn" type="submit" style="width:100%">Entrar</button>
-                <p id="login-error" style="color:#e94560;margin-top:10px;display:none;">Usuário ou senha incorretos</p>
+                <p style="margin-top:12px;text-align:center;"><a href="#" id="btn-esqueci" style="color:#888;font-size:0.9em;">Esqueci minha senha</a></p>
+                <p id="login-error" style="color:#e94560;margin-top:10px;display:none;">E-mail ou senha incorretos.</p>
             </form>
         </div>
     </div>
@@ -128,17 +129,16 @@
                     <h3>Gerenciar Usuários</h3>
                     <button class="btn" id="btn-add-user">+ Novo Usuário</button>
                     <table id="table-users">
-                        <thead><tr><th>Usuário</th><th>Tipo</th><th>Ações</th></tr></thead>
+                        <thead><tr><th>Nome</th><th>E-mail</th><th>Tipo</th><th>Ações</th></tr></thead>
                         <tbody></tbody>
                     </table>
                 </div>
                 <div class="import-section">
-                    <h3>Alterar Senha VIP (Admin Master)</h3>
-                    <form id="form-change-vip">
-                        <div class="form-group"><label>Senha VIP Atual</label><input name="senhaAtual" type="password" required></div>
-                        <div class="form-group"><label>Nova Senha VIP</label><input name="novaSenha" type="password" required></div>
-                        <button class="btn" type="submit">Alterar Senha VIP</button>
-                    </form>
+                    <h3>📦 Importar dados do app antigo</h3>
+                    <p>Envie o arquivo <code>dados.json</code> do app de computador (fica em <code>%APPDATA%\associacao-taichi-yoga-kungfu</code>). Alunos, pagamentos, gastos e comprovantes são copiados; usuários e senhas não.</p>
+                    <input type="file" id="backup-file" accept=".json,application/json">
+                    <button class="btn" id="btn-import-backup">Importar arquivo</button>
+                    <button class="btn btn-gray" id="btn-import-local" style="display:none;">Importar dados salvos neste navegador</button>
                 </div>
                 <div class="import-section">
                     <h3>📜 Log de Atividades</h3>
@@ -157,6 +157,6 @@
     </div>
 
     <script src="chart.min.js"></script>
-    <script src="app.js"></script>
+    <script type="module" src="app.js"></script>
 </body>
 </html>
