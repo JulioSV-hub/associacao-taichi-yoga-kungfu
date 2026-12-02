@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Associação Taichi - Yoga - Kung Fu - Controle de Mensalidades</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- Login -->
+    <div id="login-screen" class="login-screen">
+        <div class="login-box">
+            <div class="logo">🥋</div>
+            <h1>Associação Taichi - Yoga - Kung Fu</h1>
+            <form id="form-login">
+                <div class="form-group"><label>Usuário</label><input name="usuario" required></div>
+                <div class="form-group"><label>Senha</label><input name="senha" type="password" required></div>
+                <button class="btn" type="submit" style="width:100%">Entrar</button>
+                <p id="login-error" style="color:#e94560;margin-top:10px;display:none;">Usuário ou senha incorretos</p>
+            </form>
+        </div>
+    </div>
+
+    <!-- App -->
+    <div id="app-container" style="display:none;">
+        <nav class="sidebar">
+            <div class="logo">🥋 Associação Taichi - Yoga - Kung Fu</div>
+            <ul>
+                <li><a href="#" data-page="dashboard" class="active">📊 Dashboard</a></li>
+                <li><a href="#" data-page="alunos">👥 Alunos</a></li>
+                <li><a href="#" data-page="mensalidades">💰 Mensalidades</a></li>
+                <li><a href="#" data-page="gastos">📋 Gastos</a></li>
+                <li><a href="#" data-page="importar">📥 Importar</a></li>
+                <li id="nav-admin" style="display:none;"><a href="#" data-page="admin">⚙️ Administração</a></li>
+            </ul>
+            <div class="sidebar-footer">
+                <span id="user-label"></span>
+                <button class="btn btn-sm btn-gray" id="btn-logout">Sair</button>
+            </div>
+        </nav>
+
+        <main class="content">
+            <!-- Dashboard -->
+            <section id="page-dashboard" class="page active">
+                <h1>Dashboard</h1>
+                <div class="filter-bar">
+                    <button class="filter-btn active" data-sport="todos">Todos</button>
+                    <button class="filter-btn" data-sport="Kung Fu">Kung Fu</button>
+                    <button class="filter-btn" data-sport="Taichi">Taichi</button>
+                    <button class="filter-btn" data-sport="Yoga">Yoga</button>
+                    <button class="filter-btn" data-sport="Karate">Karate</button>
+                </div>
+                <div class="stats" id="stats"></div>
+                <div class="chart-container"><canvas id="chart-receita-gastos"></canvas></div>
+                <h2>Situação do Mês Atual</h2>
+                <div class="month-selector">
+                    <button id="prev-month">◀</button>
+                    <span id="current-month-label"></span>
+                    <button id="next-month">▶</button>
+                </div>
+                <div class="grid" id="dashboard-grid"></div>
+            </section>
+
+            <!-- Alunos -->
+            <section id="page-alunos" class="page">
+                <h1>Alunos</h1>
+                <button class="btn" id="btn-add-aluno">+ Novo Aluno</button>
+                <table id="table-alunos">
+                    <thead><tr><th>Nome</th><th>Telefone</th><th>Modalidades</th><th>Plano</th><th>Valor</th><th>Ações</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </section>
+
+            <!-- Mensalidades -->
+            <section id="page-mensalidades" class="page">
+                <h1>Mensalidades</h1>
+                <div class="month-selector">
+                    <button id="prev-month-mens">◀</button>
+                    <span id="month-label-mens"></span>
+                    <button id="next-month-mens">▶</button>
+                </div>
+                <table id="table-mensalidades">
+                    <thead><tr><th>Aluno</th><th>Valor</th><th>Status</th><th>Data Pgto</th><th>Comprovante</th><th>Ações</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </section>
+
+            <!-- Gastos -->
+            <section id="page-gastos" class="page">
+                <h1>Gastos e Contas</h1>
+                <button class="btn" id="btn-add-gasto">+ Novo Gasto</button>
+                <table id="table-gastos">
+                    <thead><tr><th>Descrição</th><th>Valor</th><th>Data</th><th>Categoria</th><th>Ações</th></tr></thead>
+                    <tbody></tbody>
+                </table>
+                <div class="total-gastos" id="total-gastos"></div>
+            </section>
+
+            <!-- Importar -->
+            <section id="page-importar" class="page">
+                <h1>Importar Dados</h1>
+                <div class="import-section">
+                    <h3>📋 Importar Alunos do Google Sheets</h3>
+                    <p>Cole o conteúdo copiado da planilha Google Sheets (selecione as células → Ctrl+C → cole aqui):</p>
+                    <textarea id="sheets-paste" rows="6" placeholder="Cole aqui os dados copiados do Google Sheets..." style="width:100%;background:#1a1a2e;color:#fff;border:1px solid #333;border-radius:6px;padding:10px;margin:10px 0;"></textarea>
+                    <p style="color:#888;font-size:0.85em;">Colunas esperadas: Nome | Telefone | Modalidades (separadas por /) | Plano | Valor</p>
+                    <button class="btn" id="btn-import-sheets">Importar do Google Sheets</button>
+                </div>
+                <div class="import-section">
+                    <h3>📄 Importar Alunos (arquivo CSV)</h3>
+                    <p>Formato: nome, telefone, modalidades (separadas por /), plano, valor</p>
+                    <input type="file" id="csv-alunos" accept=".csv">
+                    <button class="btn" id="btn-import-alunos">Importar Alunos</button>
+                </div>
+                <div class="import-section">
+                    <h3>💰 Importar Gastos (arquivo CSV)</h3>
+                    <p>Formato: descrição, valor, data (DD/MM/AAAA), categoria</p>
+                    <input type="file" id="csv-gastos" accept=".csv">
+                    <button class="btn" id="btn-import-gastos">Importar Gastos</button>
+                </div>
+                <div id="import-log" style="margin-top:15px;"></div>
+            </section>
+
+            <!-- Admin -->
+            <section id="page-admin" class="page">
+                <h1>⚙️ Administração</h1>
+                <div class="import-section">
+                    <h3>Gerenciar Usuários</h3>
+                    <button class="btn" id="btn-add-user">+ Novo Usuário</button>
+                    <table id="table-users">
+                        <thead><tr><th>Usuário</th><th>Tipo</th><th>Ações</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <div class="import-section">
+                    <h3>Alterar Senha VIP (Admin Master)</h3>
+                    <form id="form-change-vip">
+                        <div class="form-group"><label>Senha VIP Atual</label><input name="senhaAtual" type="password" required></div>
+                        <div class="form-group"><label>Nova Senha VIP</label><input name="novaSenha" type="password" required></div>
+                        <button class="btn" type="submit">Alterar Senha VIP</button>
+                    </form>
+                </div>
+                <div class="import-section">
+                    <h3>📜 Log de Atividades</h3>
+                    <div id="activity-log" style="max-height:300px;overflow-y:auto;"></div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Modal -->
+    <div class="modal-overlay" id="modal-overlay">
+        <div class="modal" id="modal">
+            <button class="modal-close" id="modal-close">✕</button>
+            <div id="modal-content"></div>
+        </div>
+    </div>
+
+    <script src="chart.min.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>

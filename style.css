@@ -1,0 +1,76 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: system-ui, sans-serif; display: flex; min-height: 100vh; background: #1a1a2e; color: #eee; }
+
+.sidebar { width: 220px; background: #16213e; padding: 20px 0; position: fixed; height: 100vh; display: flex; flex-direction: column; }
+.logo { text-align: center; font-size: 1.4em; font-weight: bold; padding: 10px; margin-bottom: 20px; color: #e94560; }
+.sidebar ul { list-style: none; flex: 1; }
+.sidebar li a { display: block; padding: 12px 24px; color: #aaa; text-decoration: none; transition: 0.2s; }
+.sidebar li a:hover, .sidebar li a.active { color: #fff; background: #0f3460; border-left: 3px solid #e94560; }
+.sidebar-footer { padding: 15px; border-top: 1px solid #2a2a4a; text-align: center; font-size: 0.85em; color: #888; display: flex; flex-direction: column; gap: 8px; }
+
+.login-screen { display: flex; justify-content: center; align-items: center; min-height: 100vh; width: 100%; }
+.login-box { background: #16213e; padding: 40px; border-radius: 16px; width: 100%; max-width: 380px; text-align: center; }
+.login-box h1 { font-size: 1.1em; color: #ccc; margin: 10px 0 25px; }
+.login-box .logo { font-size: 3em; margin-bottom: 0; }
+
+.content { margin-left: 220px; padding: 30px; flex: 1; }
+.page { display: none; }
+.page.active { display: block; }
+
+h1 { margin-bottom: 20px; color: #e94560; }
+h2 { margin: 20px 0 10px; color: #ccc; }
+
+.btn { background: #e94560; color: #fff; border: none; padding: 10px 20px; border-radius: 6px; cursor: pointer; margin-bottom: 15px; }
+.btn:hover { background: #c23152; }
+.btn-sm { padding: 5px 10px; font-size: 0.85em; }
+.btn-green { background: #27ae60; }
+.btn-green:hover { background: #1e8449; }
+.btn-gray { background: #555; }
+
+.stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin-bottom: 20px; }
+.stat-card { background: #16213e; padding: 15px 10px; border-radius: 10px; text-align: center; }
+.stat-card .number { font-size: 1.6em; font-weight: bold; color: #e94560; }
+.stat-card .label { color: #888; margin-top: 3px; font-size: 0.85em; }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
+.grid-card { background: #16213e; padding: 15px; border-radius: 8px; border-left: 4px solid #555; }
+.grid-card.pago { border-left-color: #27ae60; }
+.grid-card.pendente { border-left-color: #e94560; }
+.grid-card .name { font-weight: bold; }
+.grid-card .status { font-size: 0.85em; margin-top: 5px; }
+
+table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid #2a2a4a; }
+th { background: #16213e; color: #e94560; }
+tr:hover { background: #1a2744; }
+
+.month-selector { display: flex; align-items: center; gap: 15px; margin-bottom: 15px; }
+.month-selector button { background: #0f3460; border: none; color: #fff; padding: 8px 14px; border-radius: 4px; cursor: pointer; }
+.month-selector span { font-size: 1.1em; min-width: 160px; text-align: center; }
+
+.filter-bar { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+.filter-btn { background: #0f3460; border: none; color: #aaa; padding: 8px 16px; border-radius: 20px; cursor: pointer; transition: 0.2s; }
+.filter-btn:hover { color: #fff; }
+.filter-btn.active { background: #e94560; color: #fff; }
+
+.badge { padding: 3px 10px; border-radius: 12px; font-size: 0.8em; }
+.badge-pago { background: #27ae60; color: #fff; }
+.badge-pendente { background: #e94560; color: #fff; }
+
+.modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); z-index: 100; justify-content: center; align-items: center; }
+.modal-overlay.active { display: flex; }
+.modal { background: #1a1a2e; border: 1px solid #333; border-radius: 12px; padding: 30px; width: 90%; max-width: 500px; position: relative; max-height: 90vh; overflow-y: auto; }
+.modal-close { position: absolute; top: 10px; right: 15px; background: none; border: none; color: #aaa; font-size: 1.5em; cursor: pointer; }
+
+.form-group { margin-bottom: 15px; }
+.form-group label { display: block; margin-bottom: 5px; color: #aaa; }
+.form-group input, .form-group select { width: 100%; padding: 10px; border: 1px solid #333; border-radius: 6px; background: #16213e; color: #fff; }
+
+.import-section { background: #16213e; padding: 20px; border-radius: 10px; margin-bottom: 15px; }
+.import-section input[type="file"] { margin: 10px 0; }
+
+.total-gastos { margin-top: 15px; font-size: 1.2em; padding: 10px; background: #16213e; border-radius: 8px; }
+
+.chart-container { background: #16213e; border-radius: 10px; padding: 20px; margin-bottom: 25px; max-height: 300px; }
+
+.comprovante-thumb { max-width: 60px; max-height: 60px; border-radius: 4px; cursor: pointer; }
