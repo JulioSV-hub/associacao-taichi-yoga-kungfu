@@ -48,10 +48,11 @@ let pararListeners = [];
 let acabouDeEntrar = false;
 let erroLoginPendente = '';
 let solicitacoes = [];
+let chartInstance = null;
 
 // --- Utilitários ---
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const brl = v => (Number(v) || 0).toFixed(2);
+const brl = v => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const novoId = () => doc(collection(db, 'alunos')).id;
 const pagamentoId = (alunoId, mes) => `${alunoId}_${mes}`;
 
@@ -97,6 +98,36 @@ function limparGasto(g) {
     };
 }
 
+// --- Ícones, tema claro/escuro e menu no celular ---
+const svg = corpo => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${corpo}</svg>`;
+const ICONES = {
+    olho: svg('<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/>'),
+    olhoFechado: svg('<path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>'),
+    sol: svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>'),
+    lua: svg('<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'),
+};
+
+const corTema = nome => getComputedStyle(document.documentElement).getPropertyValue(nome).trim();
+
+function aplicarTema(tema) {
+    document.documentElement.dataset.tema = tema;
+    const escuro = tema === 'escuro';
+    document.querySelectorAll('.btn-tema').forEach(b => {
+        b.innerHTML = escuro ? ICONES.sol : ICONES.lua;
+        b.title = b.ariaLabel = escuro ? 'Usar tema claro' : 'Usar tema escuro';
+    });
+    if (chartInstance) renderChart();
+}
+
+document.querySelectorAll('.btn-tema').forEach(b => b.addEventListener('click', () => {
+    const novo = document.documentElement.dataset.tema === 'escuro' ? 'claro' : 'escuro';
+    localStorage.setItem('associacao.tema', novo);
+    aplicarTema(novo);
+}));
+aplicarTema(document.documentElement.dataset.tema || 'claro');
+
+$('btn-menu').onclick = () => $('sidebar').classList.toggle('aberto');
+
 // --- Login ---
 function mostrarTelaLogin(qual) {
     $('form-login').style.display = qual === 'login' ? '' : 'none';
@@ -123,12 +154,14 @@ function mostrarAguardando(msg) {
     mostrarTelaLogin('aguardando');
 }
 
-// Mostrar/ocultar senha (botão 👁 ao lado dos campos de senha)
+// Mostrar/ocultar senha (botão de olho ao lado dos campos de senha)
 document.querySelectorAll('.toggle-senha').forEach(btn => {
+    btn.innerHTML = ICONES.olho;
     btn.addEventListener('click', () => {
         const input = btn.parentElement.querySelector('input');
         const mostrar = input.type === 'password';
         input.type = mostrar ? 'text' : 'password';
+        btn.innerHTML = mostrar ? ICONES.olhoFechado : ICONES.olho;
         btn.classList.toggle('ativo', mostrar);
         btn.title = btn.ariaLabel = mostrar ? 'Ocultar senha' : 'Mostrar senha';
         input.focus();
@@ -203,7 +236,7 @@ async function tratarSemAcesso(user) {
 function mostrarApp() {
     $('login-screen').style.display = 'none';
     $('app-container').style.display = 'flex';
-    $('user-label').textContent = `👤 ${currentUser.nome || currentUser.email} (${currentUser.tipo})`;
+    $('user-label').textContent = `${currentUser.nome || currentUser.email} · ${currentUser.tipo === 'admin' ? 'Admin' : 'Usuário'}`;
     $('nav-admin').style.display = currentUser.tipo === 'admin' ? '' : 'none';
     irPara('dashboard');
 }
@@ -293,7 +326,7 @@ function renderSolicitacoes() {
     $('table-solicitacoes').style.display = solicitacoes.length ? '' : 'none';
     tbody.innerHTML = solicitacoes.map(s => `<tr>
         <td>${esc(s.nome)}</td><td>${esc(s.email)}</td>
-        <td><span class="badge ${s.status === 'pendente' ? 'badge-pendente' : ''}">${s.status === 'pendente' ? 'Pendente' : 'Recusado'}</span></td>
+        <td><span class="badge ${s.status === 'pendente' ? 'badge-aviso' : 'badge-pendente'}">${s.status === 'pendente' ? 'Aguardando' : 'Recusado'}</span></td>
         <td>
             <button class="btn btn-sm btn-green" data-sol="usuario" data-id="${esc(s.id)}">Aprovar como usuário</button>
             <button class="btn btn-sm btn-green" data-sol="admin" data-id="${esc(s.id)}">Aprovar como admin</button>
@@ -345,6 +378,7 @@ function paginaAtual() { return document.querySelector('.sidebar a.active')?.dat
 function renderPaginaAtual() { const p = paginaAtual(); if (p && p !== 'admin') renderizadores[p]?.(); }
 
 function irPara(page) {
+    $('sidebar').classList.remove('aberto');
     document.querySelectorAll('.sidebar a').forEach(l => l.classList.toggle('active', l.dataset.page === page));
     document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + page));
     renderizadores[page]?.();
@@ -369,7 +403,7 @@ $('btn-add-user').onclick = () => openModal(`
         <div class="form-group"><label>Nome</label><input name="nome" required maxlength="80"></div>
         <div class="form-group"><label>E-mail</label><input name="email" type="email" required></div>
         <div class="form-group"><label>Tipo</label><select name="tipo"><option value="usuario">Usuário</option><option value="admin">Admin</option></select></div>
-        <p style="color:#888;font-size:0.85em;margin-bottom:12px;">A pessoa recebe um e-mail com um link para criar a própria senha.</p>
+        <p class="texto-sec texto-peq" style="margin-bottom:16px;">A pessoa recebe um e-mail com um link para criar a própria senha.</p>
         <button class="btn" type="submit">Criar</button>
     </form>
 `);
@@ -427,7 +461,7 @@ async function renderAdmin() {
         usuariosCache = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR'));
         tbody.innerHTML = usuariosCache.map(u => `<tr>
             <td>${esc(u.nome)}</td><td>${esc(u.email)}</td>
-            <td><span class="badge ${u.tipo === 'admin' ? 'badge-pago' : 'badge-pendente'}">${esc(u.tipo)}</span></td>
+            <td><span class="badge badge-papel ${u.tipo === 'admin' ? 'admin' : ''}">${u.tipo === 'admin' ? 'Admin' : 'Usuário'}</span></td>
             <td>${u.id === currentUser.uid ? '<em>você</em>' : `
                 <button class="btn btn-sm btn-green" data-acao="tipo" data-id="${esc(u.id)}">${u.tipo === 'admin' ? 'Tornar usuário' : 'Tornar admin'}</button>
                 <button class="btn btn-sm btn-green" data-acao="senha" data-id="${esc(u.id)}">Enviar link de senha</button>
@@ -440,7 +474,7 @@ async function renderAdmin() {
         $('activity-log').innerHTML = logs.docs.map(d => {
             const l = d.data();
             const quando = l.criadoEm?.toDate ? l.criadoEm.toDate().toLocaleString('pt-BR') : '';
-            return `<div style="padding:5px 0;border-bottom:1px solid #2a2a4a;font-size:0.85em;"><strong>${esc(l.usuario)}</strong> — ${esc(l.action)} <span style="color:#666;float:right;">${esc(quando)}</span></div>`;
+            return `<div class="log-item"><span><strong>${esc(l.usuario)}</strong> — ${esc(l.action)}</span><span class="log-quando">${esc(quando)}</span></div>`;
         }).join('');
     } catch (e) { console.error('logs', e); }
 
@@ -556,7 +590,7 @@ function formAluno(a = {}) {
             <div class="form-group"><label>Nome</label><input name="nome" value="${esc(a.nome || '')}" required maxlength="120"></div>
             <div class="form-group"><label>Telefone</label><input name="telefone" value="${esc(a.telefone || '')}" maxlength="40"></div>
             <div class="form-group"><label>Modalidades</label>
-                <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:5px;">${opcoesModalidades(a.modalidades || [])}</div>
+                <div class="opcoes-check">${opcoesModalidades(a.modalidades || [])}</div>
             </div>
             <div class="form-group"><label>Plano</label><select name="plano">${opcoesPlano(a.plano)}</select></div>
             <div class="form-group"><label>Valor (R$)</label><input name="valor" type="number" step="0.01" min="0" value="${esc(a.valor ?? '')}" required></div>
@@ -680,7 +714,7 @@ window.viewComprovante = async id => {
 
 // --- Mensalidades ---
 function monthKey(date) { return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`; }
-function monthLabel(date) { return date.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }); }
+function monthLabel(date) { const t = date.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }); return t.charAt(0).toUpperCase() + t.slice(1); }
 
 function renderMensalidades() {
     $('month-label-mens').textContent = monthLabel(mensMonth);
@@ -772,11 +806,11 @@ function renderDashboard() {
     const totalGastos = dados.gastos.filter(g => g.data && g.data.startsWith(key)).reduce((s, g) => s + (Number(g.valor) || 0), 0);
 
     $('stats').innerHTML = `
-        <div class="stat-card"><div class="number">${alunos.length}</div><div class="label">Alunos</div></div>
-        <div class="stat-card"><div class="number" style="color:#27ae60">${pagos}</div><div class="label">Pagos</div></div>
-        <div class="stat-card"><div class="number">${pendentes}</div><div class="label">Pendentes</div></div>
-        <div class="stat-card"><div class="number" style="color:#27ae60">R$ ${brl(receita)}</div><div class="label">Receita</div></div>
-        <div class="stat-card"><div class="number" style="color:#f39c12">R$ ${brl(totalGastos)}</div><div class="label">Gastos</div></div>
+        <div class="stat-card"><div class="label">Alunos</div><div class="number">${alunos.length}</div></div>
+        <div class="stat-card"><div class="label">Pagos</div><div class="number sucesso">${pagos}</div></div>
+        <div class="stat-card"><div class="label">Pendentes</div><div class="number ${pendentes ? 'erro' : ''}">${pendentes}</div></div>
+        <div class="stat-card"><div class="label">Receita</div><div class="number sucesso">R$ ${brl(receita)}</div></div>
+        <div class="stat-card"><div class="label">Gastos</div><div class="number aviso">R$ ${brl(totalGastos)}</div></div>
     `;
 
     $('current-month-label').textContent = monthLabel(currentMonth);
@@ -798,7 +832,6 @@ document.querySelectorAll('.filter-btn').forEach(btn => {
 });
 
 // --- Gráfico ---
-let chartInstance = null;
 function renderChart() {
     const ctx = $('chart-receita-gastos');
     if (!ctx) return;
@@ -817,17 +850,17 @@ function renderChart() {
         data: {
             labels,
             datasets: [
-                { label: 'Receita', data: receitas, backgroundColor: '#27ae60' },
-                { label: 'Despesas', data: despesas, backgroundColor: '#e94560' }
+                { label: 'Receita', data: receitas, backgroundColor: corTema('--grafico-receita'), borderRadius: 4 },
+                { label: 'Despesas', data: despesas, backgroundColor: corTema('--grafico-despesa'), borderRadius: 4 }
             ]
         },
         options: {
             responsive: true,
             maintainAspectRatio: false,
-            plugins: { legend: { labels: { color: '#ccc' } } },
+            plugins: { legend: { position: 'bottom', labels: { color: corTema('--grafico-texto'), usePointStyle: true, pointStyle: 'rectRounded' } } },
             scales: {
-                x: { ticks: { color: '#888' }, grid: { color: '#2a2a4a' } },
-                y: { ticks: { color: '#888', callback: v => 'R$' + v }, grid: { color: '#2a2a4a' } }
+                x: { ticks: { color: corTema('--grafico-texto') }, grid: { display: false }, border: { color: corTema('--grafico-grade') } },
+                y: { ticks: { color: corTema('--grafico-texto'), callback: v => 'R$ ' + v }, grid: { color: corTema('--grafico-grade') }, border: { display: false } }
             }
         }
     });
@@ -839,7 +872,7 @@ $('next-month').onclick = () => { currentMonth.setMonth(currentMonth.getMonth() 
 // --- Importar CSV / Google Sheets ---
 function parseCSV(text) { return text.trim().split(/\r?\n/).slice(1).map(line => line.split(/[,;]/).map(c => c.trim())); }
 function parseTSV(text) { return text.trim().split(/\r?\n/).map(line => line.split('\t').map(c => c.trim())); }
-function showImportLog(msg) { $('import-log').innerHTML = `<div style="padding:10px;background:#16213e;border-radius:8px;">${msg}</div>`; }
+function showImportLog(msg) { $('import-log').innerHTML = `<div class="alerta alerta-sucesso">${msg}</div>`; }
 
 async function importarAlunos(rows) {
     const nomes = new Set(dados.alunos.map(a => a.nome.toLowerCase().trim()));

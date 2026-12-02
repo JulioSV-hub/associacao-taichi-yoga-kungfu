@@ -4,190 +4,253 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Associação Taichi - Yoga - Kung Fu - Controle de Mensalidades</title>
-    <link rel="icon" type="image/svg+xml" href="favicon.svg">
-    <link rel="stylesheet" href="style.css">
+    <link rel="icon" type="image/svg+xml" href="favicon.svg?v=3">
+    <script>
+        // Aplica o tema antes de desenhar a página (evita "piscar" claro/escuro).
+        (function () {
+            var salvo = localStorage.getItem('associacao.tema');
+            var tema = salvo || (matchMedia('(prefers-color-scheme: dark)').matches ? 'escuro' : 'claro');
+            document.documentElement.dataset.tema = tema;
+        })();
+    </script>
+    <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
     <!-- Login -->
     <div id="login-screen" class="login-screen">
+        <button type="button" class="btn-icone btn-tema login-tema" title="Alternar tema claro/escuro" aria-label="Alternar tema claro/escuro"></button>
         <div class="login-box">
-            <div class="logo">🥋</div>
-            <h1>Associação Taichi - Yoga - Kung Fu</h1>
+            <div class="login-marca">
+                <img src="favicon.svg?v=3" alt="" class="login-logo">
+                <div>
+                    <div class="login-titulo">Associação Taichi - Yoga - Kung Fu</div>
+                    <div class="texto-sec">Controle de mensalidades</div>
+                </div>
+            </div>
+
             <form id="form-login">
+                <h1 class="login-h1">Entrar</h1>
                 <div class="form-group"><label>E-mail</label><input name="email" type="email" autocomplete="username" required></div>
                 <div class="form-group"><label>Senha</label>
-                    <div class="senha-wrap"><input name="senha" type="password" autocomplete="current-password" required><button type="button" class="toggle-senha" aria-label="Mostrar senha" title="Mostrar senha">👁</button></div>
+                    <div class="senha-wrap"><input name="senha" type="password" autocomplete="current-password" required><button type="button" class="toggle-senha" aria-label="Mostrar senha" title="Mostrar senha"></button></div>
                 </div>
-                <button class="btn" type="submit" style="width:100%">Entrar</button>
-                <p class="login-links"><a href="#" id="btn-esqueci">Esqueci minha senha</a> · <a href="#" id="btn-ir-cadastro">Criar conta</a></p>
-                <p id="login-error" class="login-msg-erro" style="display:none;">E-mail ou senha incorretos.</p>
+                <div class="alerta alerta-erro" id="login-error" style="display:none;">E-mail ou senha incorretos.</div>
+                <button class="btn btn-bloco" type="submit">Entrar</button>
+                <p class="login-links"><a href="#" id="btn-esqueci">Esqueci minha senha</a></p>
+                <div class="divisor"><span>Novo por aqui?</span></div>
+                <button class="btn btn-green btn-bloco" type="button" id="btn-ir-cadastro">Criar conta</button>
             </form>
 
             <form id="form-cadastro" style="display:none;">
+                <h1 class="login-h1">Criar conta</h1>
                 <div class="form-group"><label>Nome</label><input name="nome" required maxlength="80" autocomplete="name"></div>
                 <div class="form-group"><label>E-mail</label><input name="email" type="email" autocomplete="username" required></div>
-                <div class="form-group"><label>Senha (mínimo 6 caracteres)</label>
-                    <div class="senha-wrap"><input name="senha" type="password" minlength="6" autocomplete="new-password" required><button type="button" class="toggle-senha" aria-label="Mostrar senha" title="Mostrar senha">👁</button></div>
+                <div class="form-group"><label>Senha <span class="texto-sec">(mínimo 6 caracteres)</span></label>
+                    <div class="senha-wrap"><input name="senha" type="password" minlength="6" autocomplete="new-password" required><button type="button" class="toggle-senha" aria-label="Mostrar senha" title="Mostrar senha"></button></div>
                 </div>
                 <div class="form-group"><label>Confirmar senha</label>
-                    <div class="senha-wrap"><input name="senha2" type="password" minlength="6" autocomplete="new-password" required><button type="button" class="toggle-senha" aria-label="Mostrar senha" title="Mostrar senha">👁</button></div>
+                    <div class="senha-wrap"><input name="senha2" type="password" minlength="6" autocomplete="new-password" required><button type="button" class="toggle-senha" aria-label="Mostrar senha" title="Mostrar senha"></button></div>
                 </div>
-                <button class="btn" type="submit" style="width:100%">Criar conta</button>
+                <p class="texto-sec texto-peq">Depois do cadastro, um administrador precisa aprovar seu acesso.</p>
+                <div class="alerta alerta-erro" id="cadastro-error" style="display:none;"></div>
+                <button class="btn btn-bloco" type="submit">Criar conta</button>
                 <p class="login-links"><a href="#" id="btn-ir-login">Já tenho conta</a></p>
-                <p id="cadastro-error" class="login-msg-erro" style="display:none;"></p>
             </form>
 
             <div id="aguardando" style="display:none;">
-                <p id="aguardando-msg" style="color:#ccc;line-height:1.5;margin-bottom:20px;"></p>
-                <button class="btn btn-gray" id="btn-sair-aguardando" type="button">Sair</button>
+                <h1 class="login-h1">Acesso pendente</h1>
+                <div class="alerta alerta-info" id="aguardando-msg"></div>
+                <button class="btn btn-green btn-bloco" id="btn-sair-aguardando" type="button">Sair</button>
             </div>
         </div>
     </div>
 
     <!-- App -->
     <div id="app-container" style="display:none;">
-        <nav class="sidebar">
-            <div class="logo">🥋 Associação Taichi - Yoga - Kung Fu</div>
-            <ul>
-                <li><a href="#" data-page="dashboard" class="active">📊 Dashboard</a></li>
-                <li><a href="#" data-page="alunos">👥 Alunos</a></li>
-                <li><a href="#" data-page="mensalidades">💰 Mensalidades</a></li>
-                <li><a href="#" data-page="gastos">📋 Gastos</a></li>
-                <li><a href="#" data-page="importar">📥 Importar</a></li>
-                <li id="nav-admin" style="display:none;"><a href="#" data-page="admin">⚙️ Administração <span id="badge-solicitacoes" class="nav-badge" style="display:none;"></span></a></li>
-            </ul>
-            <div class="sidebar-footer">
-                <span id="user-label"></span>
-                <button class="btn btn-sm btn-gray" id="btn-logout">Sair</button>
+        <header class="topbar">
+            <button type="button" class="btn-icone topbar-menu" id="btn-menu" aria-label="Abrir menu">☰</button>
+            <div class="topbar-marca">
+                <img src="favicon.svg?v=3" alt="" class="topbar-logo">
+                <span>Associação Taichi - Yoga - Kung Fu</span>
             </div>
-        </nav>
+            <div class="topbar-acoes">
+                <button type="button" class="btn-icone btn-tema" title="Alternar tema claro/escuro" aria-label="Alternar tema claro/escuro"></button>
+                <span class="topbar-sep"></span>
+                <span id="user-label" class="topbar-user"></span>
+                <button class="btn-topbar" id="btn-logout" type="button">Sair</button>
+            </div>
+        </header>
 
-        <main class="content">
-            <!-- Dashboard -->
-            <section id="page-dashboard" class="page active">
-                <h1>Dashboard</h1>
-                <div class="filter-bar">
-                    <button class="filter-btn active" data-sport="todos">Todos</button>
-                    <button class="filter-btn" data-sport="Kung Fu">Kung Fu</button>
-                    <button class="filter-btn" data-sport="Taichi">Taichi</button>
-                    <button class="filter-btn" data-sport="Yoga">Yoga</button>
-                    <button class="filter-btn" data-sport="Karate">Karate</button>
-                </div>
-                <div class="stats" id="stats"></div>
-                <div class="chart-container"><canvas id="chart-receita-gastos"></canvas></div>
-                <h2>Situação do Mês Atual</h2>
-                <div class="month-selector">
-                    <button id="prev-month">◀</button>
-                    <span id="current-month-label"></span>
-                    <button id="next-month">▶</button>
-                </div>
-                <div class="grid" id="dashboard-grid"></div>
-            </section>
+        <div class="layout">
+            <nav class="sidebar" id="sidebar">
+                <div class="sidebar-titulo">Mensalidades</div>
+                <ul>
+                    <li><a href="#" data-page="dashboard" class="active">Painel</a></li>
+                    <li><a href="#" data-page="alunos">Alunos</a></li>
+                    <li><a href="#" data-page="mensalidades">Mensalidades</a></li>
+                    <li><a href="#" data-page="gastos">Gastos</a></li>
+                    <li><a href="#" data-page="importar">Importar</a></li>
+                </ul>
+                <ul id="nav-admin" style="display:none;">
+                    <li class="sidebar-secao">Administração</li>
+                    <li><a href="#" data-page="admin">Usuários e acesso <span id="badge-solicitacoes" class="nav-badge" style="display:none;"></span></a></li>
+                </ul>
+            </nav>
 
-            <!-- Alunos -->
-            <section id="page-alunos" class="page">
-                <h1>Alunos</h1>
-                <button class="btn" id="btn-add-aluno">+ Novo Aluno</button>
-                <table id="table-alunos">
-                    <thead><tr><th>Nome</th><th>Telefone</th><th>Modalidades</th><th>Plano</th><th>Valor</th><th>Ações</th></tr></thead>
-                    <tbody></tbody>
-                </table>
-            </section>
+            <main class="content">
+                <!-- Dashboard -->
+                <section id="page-dashboard" class="page active">
+                    <div class="page-header">
+                        <div><h1>Painel</h1><p class="texto-sec">Visão geral de alunos, pagamentos e gastos.</p></div>
+                    </div>
+                    <div class="filter-bar segmentado">
+                        <button class="filter-btn active" data-sport="todos">Todos</button>
+                        <button class="filter-btn" data-sport="Kung Fu">Kung Fu</button>
+                        <button class="filter-btn" data-sport="Taichi">Taichi</button>
+                        <button class="filter-btn" data-sport="Yoga">Yoga</button>
+                        <button class="filter-btn" data-sport="Karate">Karate</button>
+                    </div>
+                    <div class="container">
+                        <div class="container-header">
+                            <h2>Resumo do mês</h2>
+                            <div class="month-selector">
+                                <button id="prev-month" aria-label="Mês anterior">‹</button>
+                                <span id="current-month-label"></span>
+                                <button id="next-month" aria-label="Próximo mês">›</button>
+                            </div>
+                        </div>
+                        <div class="stats" id="stats"></div>
+                    </div>
+                    <div class="container">
+                        <div class="container-header"><h2>Receita x despesas (últimos 6 meses)</h2></div>
+                        <div class="chart-container"><canvas id="chart-receita-gastos"></canvas></div>
+                    </div>
+                    <div class="container">
+                        <div class="container-header"><h2>Situação dos alunos no mês</h2></div>
+                        <div class="grid" id="dashboard-grid"></div>
+                    </div>
+                </section>
 
-            <!-- Mensalidades -->
-            <section id="page-mensalidades" class="page">
-                <h1>Mensalidades</h1>
-                <div class="month-selector">
-                    <button id="prev-month-mens">◀</button>
-                    <span id="month-label-mens"></span>
-                    <button id="next-month-mens">▶</button>
-                </div>
-                <table id="table-mensalidades">
-                    <thead><tr><th>Aluno</th><th>Valor</th><th>Status</th><th>Data Pgto</th><th>Comprovante</th><th>Ações</th></tr></thead>
-                    <tbody></tbody>
-                </table>
-            </section>
+                <!-- Alunos -->
+                <section id="page-alunos" class="page">
+                    <div class="page-header">
+                        <div><h1>Alunos</h1><p class="texto-sec">Cadastro de alunos, modalidades e planos.</p></div>
+                        <button class="btn" id="btn-add-aluno">Novo aluno</button>
+                    </div>
+                    <div class="container container-tabela">
+                        <table id="table-alunos">
+                            <thead><tr><th>Nome</th><th>Telefone</th><th>Modalidades</th><th>Plano</th><th>Valor</th><th>Ações</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </section>
 
-            <!-- Gastos -->
-            <section id="page-gastos" class="page">
-                <h1>Gastos e Contas</h1>
-                <button class="btn" id="btn-add-gasto">+ Novo Gasto</button>
-                <table id="table-gastos">
-                    <thead><tr><th>Descrição</th><th>Valor</th><th>Data</th><th>Categoria</th><th>Ações</th></tr></thead>
-                    <tbody></tbody>
-                </table>
-                <div class="total-gastos" id="total-gastos"></div>
-            </section>
+                <!-- Mensalidades -->
+                <section id="page-mensalidades" class="page">
+                    <div class="page-header">
+                        <div><h1>Mensalidades</h1><p class="texto-sec">Registre pagamentos e comprovantes por mês.</p></div>
+                        <div class="month-selector">
+                            <button id="prev-month-mens" aria-label="Mês anterior">‹</button>
+                            <span id="month-label-mens"></span>
+                            <button id="next-month-mens" aria-label="Próximo mês">›</button>
+                        </div>
+                    </div>
+                    <div class="container container-tabela">
+                        <table id="table-mensalidades">
+                            <thead><tr><th>Aluno</th><th>Valor</th><th>Status</th><th>Data Pgto</th><th>Comprovante</th><th>Ações</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </section>
 
-            <!-- Importar -->
-            <section id="page-importar" class="page">
-                <h1>Importar Dados</h1>
-                <div class="import-section">
-                    <h3>📋 Importar Alunos do Google Sheets</h3>
-                    <p>Cole o conteúdo copiado da planilha Google Sheets (selecione as células → Ctrl+C → cole aqui):</p>
-                    <textarea id="sheets-paste" rows="6" placeholder="Cole aqui os dados copiados do Google Sheets..." style="width:100%;background:#1a1a2e;color:#fff;border:1px solid #333;border-radius:6px;padding:10px;margin:10px 0;"></textarea>
-                    <p style="color:#888;font-size:0.85em;">Colunas esperadas: Nome | Telefone | Modalidades (separadas por /) | Plano | Valor</p>
-                    <button class="btn" id="btn-import-sheets">Importar do Google Sheets</button>
-                </div>
-                <div class="import-section">
-                    <h3>📄 Importar Alunos (arquivo CSV)</h3>
-                    <p>Formato: nome, telefone, modalidades (separadas por /), plano, valor</p>
-                    <input type="file" id="csv-alunos" accept=".csv">
-                    <button class="btn" id="btn-import-alunos">Importar Alunos</button>
-                </div>
-                <div class="import-section">
-                    <h3>💰 Importar Gastos (arquivo CSV)</h3>
-                    <p>Formato: descrição, valor, data (DD/MM/AAAA), categoria</p>
-                    <input type="file" id="csv-gastos" accept=".csv">
-                    <button class="btn" id="btn-import-gastos">Importar Gastos</button>
-                </div>
-                <div id="import-log" style="margin-top:15px;"></div>
-            </section>
+                <!-- Gastos -->
+                <section id="page-gastos" class="page">
+                    <div class="page-header">
+                        <div><h1>Gastos e contas</h1><p class="texto-sec">Despesas da associação.</p></div>
+                        <button class="btn" id="btn-add-gasto">Novo gasto</button>
+                    </div>
+                    <div class="container container-tabela">
+                        <table id="table-gastos">
+                            <thead><tr><th>Descrição</th><th>Valor</th><th>Data</th><th>Categoria</th><th>Ações</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                        <div class="total-gastos" id="total-gastos"></div>
+                    </div>
+                </section>
 
-            <!-- Admin -->
-            <section id="page-admin" class="page">
-                <h1>⚙️ Administração</h1>
-                <div class="import-section">
-                    <h3>Solicitações de acesso</h3>
-                    <p style="color:#888;font-size:0.9em;">Pessoas que criaram conta e aguardam aprovação. Ao aprovar, escolha o papel.</p>
-                    <table id="table-solicitacoes">
-                        <thead><tr><th>Nome</th><th>E-mail</th><th>Situação</th><th>Ações</th></tr></thead>
-                        <tbody></tbody>
-                    </table>
-                    <p id="sem-solicitacoes" style="color:#666;">Nenhuma solicitação pendente.</p>
-                </div>
-                <div class="import-section">
-                    <h3>Gerenciar Usuários</h3>
-                    <button class="btn" id="btn-add-user">+ Novo Usuário</button>
-                    <table id="table-users">
-                        <thead><tr><th>Nome</th><th>E-mail</th><th>Tipo</th><th>Ações</th></tr></thead>
-                        <tbody></tbody>
-                    </table>
-                </div>
-                <div class="import-section">
-                    <h3>📦 Importar dados do app antigo</h3>
-                    <p>Envie o arquivo <code>dados.json</code> do app de computador (fica em <code>%APPDATA%\associacao-taichi-yoga-kungfu</code>). Alunos, pagamentos, gastos e comprovantes são copiados; usuários e senhas não.</p>
-                    <input type="file" id="backup-file" accept=".json,application/json">
-                    <button class="btn" id="btn-import-backup">Importar arquivo</button>
-                    <button class="btn btn-gray" id="btn-import-local" style="display:none;">Importar dados salvos neste navegador</button>
-                </div>
-                <div class="import-section">
-                    <h3>📜 Log de Atividades</h3>
-                    <div id="activity-log" style="max-height:300px;overflow-y:auto;"></div>
-                </div>
-            </section>
-        </main>
+                <!-- Importar -->
+                <section id="page-importar" class="page">
+                    <div class="page-header">
+                        <div><h1>Importar dados</h1><p class="texto-sec">Traga alunos e gastos de planilhas.</p></div>
+                    </div>
+                    <div class="container">
+                        <div class="container-header"><h2>Alunos do Google Sheets</h2></div>
+                        <p>Selecione as células na planilha, copie (Ctrl+C) e cole abaixo.</p>
+                        <textarea id="sheets-paste" rows="6" class="campo" placeholder="Cole aqui os dados copiados do Google Sheets..."></textarea>
+                        <p class="texto-sec texto-peq">Colunas esperadas: Nome | Telefone | Modalidades (separadas por /) | Plano | Valor</p>
+                        <button class="btn" id="btn-import-sheets">Importar do Google Sheets</button>
+                    </div>
+                    <div class="container">
+                        <div class="container-header"><h2>Alunos (arquivo CSV)</h2></div>
+                        <p class="texto-sec texto-peq">Formato: nome, telefone, modalidades (separadas por /), plano, valor</p>
+                        <div class="linha-arquivo"><input type="file" id="csv-alunos" accept=".csv"><button class="btn btn-green" id="btn-import-alunos">Importar alunos</button></div>
+                    </div>
+                    <div class="container">
+                        <div class="container-header"><h2>Gastos (arquivo CSV)</h2></div>
+                        <p class="texto-sec texto-peq">Formato: descrição, valor, data (DD/MM/AAAA), categoria</p>
+                        <div class="linha-arquivo"><input type="file" id="csv-gastos" accept=".csv"><button class="btn btn-green" id="btn-import-gastos">Importar gastos</button></div>
+                    </div>
+                    <div id="import-log"></div>
+                </section>
+
+                <!-- Admin -->
+                <section id="page-admin" class="page">
+                    <div class="page-header">
+                        <div><h1>Usuários e acesso</h1><p class="texto-sec">Aprove cadastros, defina papéis e acompanhe o histórico.</p></div>
+                        <button class="btn" id="btn-add-user">Novo usuário</button>
+                    </div>
+                    <div class="container container-tabela">
+                        <div class="container-header"><h2>Solicitações de acesso</h2><span class="texto-sec texto-peq">Ao aprovar, escolha o papel.</span></div>
+                        <table id="table-solicitacoes">
+                            <thead><tr><th>Nome</th><th>E-mail</th><th>Situação</th><th>Ações</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                        <p id="sem-solicitacoes" class="vazio">Nenhuma solicitação pendente.</p>
+                    </div>
+                    <div class="container container-tabela">
+                        <div class="container-header"><h2>Usuários</h2></div>
+                        <table id="table-users">
+                            <thead><tr><th>Nome</th><th>E-mail</th><th>Papel</th><th>Ações</th></tr></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                    <div class="container">
+                        <div class="container-header"><h2>Importar dados do app antigo</h2></div>
+                        <p>Envie o arquivo <code>dados.json</code> do app de computador (fica em <code>%APPDATA%\associacao-taichi-yoga-kungfu</code>). Alunos, pagamentos, gastos e comprovantes são copiados; usuários e senhas não.</p>
+                        <div class="linha-arquivo">
+                            <input type="file" id="backup-file" accept=".json,application/json">
+                            <button class="btn btn-green" id="btn-import-backup">Importar arquivo</button>
+                            <button class="btn btn-gray" id="btn-import-local" style="display:none;">Importar dados salvos neste navegador</button>
+                        </div>
+                    </div>
+                    <div class="container">
+                        <div class="container-header"><h2>Histórico de atividades</h2><span class="texto-sec texto-peq">Últimas 50</span></div>
+                        <div id="activity-log" class="log-lista"></div>
+                    </div>
+                </section>
+            </main>
+        </div>
     </div>
 
     <!-- Modal -->
     <div class="modal-overlay" id="modal-overlay">
-        <div class="modal" id="modal">
-            <button class="modal-close" id="modal-close">✕</button>
+        <div class="modal" id="modal" role="dialog" aria-modal="true">
+            <button class="modal-close" id="modal-close" aria-label="Fechar">✕</button>
             <div id="modal-content"></div>
         </div>
     </div>
 
     <script src="chart.min.js"></script>
-    <script type="module" src="app.js"></script>
+    <script type="module" src="app.js?v=3"></script>
 </body>
 </html>
