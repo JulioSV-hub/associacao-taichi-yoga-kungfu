@@ -1,8 +1,21 @@
-// --- Data Store (file-based via Electron IPC) ---
+// --- Data Store (Electron IPC no desktop, localStorage no navegador) ---
 let dados = { alunos: [], pagamentos: [], gastos: [], comprovantes: {}, usuarios: [], senhaVIP: 'VIP2024', logs: [] };
 
+const STORAGE_KEY = 'associacao-taichi-dados';
+const storage = window.api || {
+    loadDados: async () => {
+        try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || { alunos: [], pagamentos: [], gastos: [], comprovantes: {}, usuarios: [], logs: [] }; }
+        catch { return { alunos: [], pagamentos: [], gastos: [], comprovantes: {}, usuarios: [], logs: [] }; }
+    },
+    saveDados: async (data) => { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); return true; }
+};
+
 async function loadDados() {
-    dados = await window.api.loadDados();
+    dados = await storage.loadDados();
+    if (!dados.alunos) dados.alunos = [];
+    if (!dados.pagamentos) dados.pagamentos = [];
+    if (!dados.gastos) dados.gastos = [];
+    if (!dados.comprovantes) dados.comprovantes = {};
     if (!dados.usuarios) dados.usuarios = [];
     if (!dados.senhaVIP) dados.senhaVIP = 'VIP2024';
     if (!dados.logs) dados.logs = [];
@@ -13,7 +26,7 @@ async function loadDados() {
 }
 
 async function saveDados() {
-    await window.api.saveDados(dados);
+    await storage.saveDados(dados);
 }
 
 function logActivity(action) {
